@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Instalador de SmartGate para Ubuntu/Debian con Apache, MySQL y Supervisor.
-# Instala desde cero o actualiza una instalación existente; puede ejecutarse de nuevo sin perder .env ni datos.
-set -euo pipefail
+# Instala desde cero o actualiza una instalación existente con --update.
+set -Eeuo pipefail
 
 usage() {
     cat <<'EOF'
 Uso: sudo deploy/install.sh [opciones]
+     sudo deploy/install.sh --update --backup-confirmed [--dir RUTA] [--web-user USUARIO] [--name NOMBRE] [--skip-supervisor]
 
+  --update                Actualizar desde el código ya desplegado, sin editar .env, Apache ni Supervisor
+  --backup-confirmed      Confirma que existe un respaldo previo de la base, .env, storage y versión anterior
   --dir RUTA              Directorio de la aplicación (predeterminado: el del repositorio de este script)
   --repo URL              Clonar el repositorio en --dir si todavía no existe
   --branch RAMA           Rama a clonar (predeterminado: main)
@@ -47,9 +50,18 @@ ADMIN_NAME="Administrador"
 INSTALL_PACKAGES=0
 SKIP_APACHE=0
 SKIP_SUPERVISOR=0
+UPDATE=0
+BACKUP_CONFIRMED=0
+INSTALL_OPTIONS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --repo|--branch|--domain|--https|--db-*|--create-db|--admin-*|--install-packages|--skip-apache)
+            INSTALL_OPTIONS+=("$1") ;;
+    esac
+    case "$1" in
+        --update) UPDATE=1; shift ;;
+        --backup-confirmed) BACKUP_CONFIRMED=1; shift ;;
         --dir) DIR="$2"; shift 2 ;;
         --repo) REPO="$2"; shift 2 ;;
         --branch) BRANCH="$2"; shift 2 ;;
@@ -82,6 +94,15 @@ die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "--domain no es válido."
 [[ "$DB_PASSWORD" != *[\'\"\\\$\`[:space:]]* ]] || die "--db-password no puede contener comillas, \\, \$, \` ni espacios."
 [[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ && "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || die "--db-name y --db-user solo admiten letras, dígitos y guiones bajos."
+
+if [[ $UPDATE -eq 1 ]]; then
+    [[ ${#INSTALL_OPTIONS[@]} -eq 0 ]] || die "Opciones solo para instalación inicial: ${INSTALL_OPTIONS[*]}."
+    [[ $BACKUP_CONFIRMED -eq 1 ]] || die "Haga un respaldo verificable antes de actualizar y confirme con --backup-confirmed."
+    [[ -f "$DIR/artisan" && -s "$DIR/.env" ]] || die "No se encontró una instalación existente con .env en $DIR."
+else
+    [[ $BACKUP_CONFIRMED -eq 0 ]] || die "--backup-confirmed se usa con --update."
+    [[ ! -e "$DIR/.env" ]] || die "Ya existe .env en $DIR. Para actualizar utilice --update; no se sobrescribirá su configuración."
+fi
 
 random_secret() {
     local secret
@@ -128,12 +149,122 @@ for ext in pdo_mysql curl mbstring xml dom zip fileinfo openssl tokenizer ctype 
 done
 [[ ${#missing[@]} -eq 0 ]] || die "Faltan extensiones de PHP: ${missing[*]}"
 command -v composer >/dev/null || die "Falta Composer 2."
-command -v node >/dev/null && command -v npm >/dev/null || die "Faltan Node.js 22.12+ y npm."
-node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=12)?0:1)' \
-    || die "Vite requiere Node.js 22.12 o superior (instalado: $(node -v)). Instálelo, por ejemplo, desde NodeSource."
+command -v node >/dev/null && command -v npm >/dev/null || die "Faltan Node.js y npm."
+node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit((a===20&&b>=19)||a>22||(a===22&&b>=12)?0:1)' \
+    || die "Vite requiere Node.js 20.19+ de la rama 20 o Node.js 22.12+ (instalado: $(node -v))."
 command -v mysqldump >/dev/null || die "Falta mysqldump (paquete mysql-client); se necesita para los respaldos."
-[[ $SKIP_APACHE -eq 1 ]] || command -v a2ensite >/dev/null || die "Falta Apache 2 (o use --skip-apache)."
+[[ $UPDATE -eq 1 || $SKIP_APACHE -eq 1 ]] || command -v a2ensite >/dev/null || die "Falta Apache 2 (o use --skip-apache)."
 [[ $SKIP_SUPERVISOR -eq 1 ]] || command -v supervisorctl >/dev/null || die "Falta Supervisor (o use --skip-supervisor)."
+[[ -s composer.lock && -s package-lock.json ]] || die "Faltan composer.lock o package-lock.json; despliegue una copia completa de esta versión."
+[[ ! -e public/hot ]] || die "Existe public/hot. Detenga Vite de desarrollo y quite el marcador antes de desplegar."
+as_owner composer check-platform-reqs --lock --no-dev || die "El PHP de consola no cumple los requisitos de composer.lock."
+
+build_assets() {
+    step "Compilando la interfaz"
+    as_owner npm ci --include=dev --no-audit --no-fund
+    as_owner npm run build
+    runuser -u "$WEB_USER" -- test -r public/build/manifest.json ||
+        die "El usuario web no puede leer public/build/manifest.json."
+}
+
+clear_artisan_caches() {
+    # No ejecutar optimize:clear: también vacía el almacén de caché de la aplicación.
+    local command
+    for command in config:clear route:clear view:clear event:clear; do
+        artisan "$command" >/dev/null
+    done
+}
+
+clear_bootstrap_manifests() {
+    # Artisan cannot boot if a cached manifest names a provider Composer has removed.
+    runuser -u "$WEB_USER" -- php <<'PHP'
+<?php
+require 'vendor/autoload.php';
+Dotenv\Dotenv::create(Illuminate\Support\Env::getRepository(), getcwd())->safeLoad();
+$app = new Illuminate\Foundation\Application(getcwd());
+foreach ([$app->getCachedConfigPath(), $app->getCachedPackagesPath(), $app->getCachedServicesPath()] as $path) {
+    if ((is_file($path) || is_link($path)) && !unlink($path)) {
+        exit(1);
+    }
+}
+PHP
+}
+
+if [[ $UPDATE -eq 1 ]]; then
+    command -v flock >/dev/null || die "Falta flock (paquete util-linux)."
+    exec 9<"$DIR"
+    flock -n 9 || die "Ya hay una actualización en curso en $DIR."
+    runuser -u "$WEB_USER" -- test -r .env || die "$WEB_USER no puede leer el .env existente."
+    for path in storage/framework bootstrap/cache; do
+        runuser -u "$WEB_USER" -- test -w "$path" || die "$WEB_USER no puede escribir en $path."
+    done
+    [[ -r vendor/autoload.php ]] || die "No existe vendor/autoload.php de la instalación anterior. Conserve vendor al desplegar el código."
+
+    processes=("$NAME-scheduler" "$NAME-worker")
+    supervisor_state() {
+        local status=0 output
+        output="$(supervisorctl status "$1")" || status=$?
+        if [[ $status -ne 0 && $status -ne 3 ]]; then
+            printf '%s\n' "$output" >&2
+            return 1
+        fi
+        case "$output" in
+            "$1"[[:space:]]*) awk 'NR == 1 {print $2}' <<<"$output" ;;
+            *) printf '%s\n' "$output" >&2; return 1 ;;
+        esac
+    }
+
+    if [[ $SKIP_SUPERVISOR -eq 0 ]]; then
+        for process in "${processes[@]}"; do
+            supervisor_state "$process" >/dev/null ||
+                die "No se encontró $process en Supervisor. Revise --name o gestione los procesos externamente."
+        done
+    fi
+
+    step "Activando mantenimiento"
+    clear_bootstrap_manifests
+    artisan down
+    update_complete=0
+    trap 'if [[ $update_complete -eq 0 ]]; then warn "Actualización incompleta. No se desactivó el mantenimiento; corrija el error antes de reintentar o restaurar el respaldo."; fi' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ $SKIP_SUPERVISOR -eq 0 ]]; then
+        step "Pausando el programador y el worker de Supervisor"
+        for process in "${processes[@]}"; do
+            case "$(supervisor_state "$process")" in
+                STOPPED|EXITED|FATAL) ;;
+                RUNNING|STARTING|BACKOFF|STOPPING) supervisorctl stop "$process" ;;
+                *) die "No fue posible detener $process. Revise Supervisor." ;;
+            esac
+        done
+    fi
+
+    step "Instalando dependencias de PHP"
+    # Composer escribe vendor como dueño del código; Artisan genera las cachés como usuario web.
+    as_owner composer install --no-dev --optimize-autoloader --no-interaction --no-progress --no-scripts
+    clear_bootstrap_manifests
+    clear_artisan_caches
+    artisan package:discover
+    build_assets
+
+    step "Aplicando migraciones pendientes"
+    artisan migrate --force
+    step "Reconstruyendo cachés y verificando la aplicación"
+    for command in config:cache route:cache view:cache event:cache; do
+        artisan "$command"
+    done
+    artisan about --only=environment
+
+    if [[ $SKIP_SUPERVISOR -eq 0 ]]; then
+        step "Iniciando el worker y el programador"
+        supervisorctl start "$NAME-worker" "$NAME-scheduler"
+        supervisorctl status "${processes[@]}"
+    fi
+    artisan up
+    update_complete=1
+    echo "SmartGate quedó actualizado en $DIR. No se modificaron .env ni las configuraciones de servicios."
+    exit 0
+fi
 
 # --- .env ------------------------------------------------------------------
 ENV_FILE="$DIR/.env"
@@ -215,9 +346,7 @@ fi
 step "Instalando dependencias de PHP"
 as_owner composer install --no-dev --optimize-autoloader --no-interaction --no-progress --working-dir="$DIR"
 
-step "Compilando la interfaz"
-as_owner npm ci --prefix "$DIR" --no-audit --no-fund
-as_owner npm run build --prefix "$DIR"
+build_assets
 
 # --- Permisos --------------------------------------------------------------
 step "Ajustando permisos de storage/ y bootstrap/cache/"
@@ -233,10 +362,7 @@ fi
 
 # --- Aplicación ------------------------------------------------------------
 step "Preparando la aplicación"
-# Not optimize:clear: it also empties the database cache, whose table does not exist on a fresh install.
-for command in config:clear route:clear view:clear event:clear; do
-    artisan "$command" >/dev/null
-done
+clear_artisan_caches
 artisan migrate --force --seed
 artisan optimize
 

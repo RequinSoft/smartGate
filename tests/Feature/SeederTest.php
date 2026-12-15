@@ -15,10 +15,10 @@ class SeederTest extends TestCase
     {
         $this->seed(DatabaseSeeder::class);
         $this->seed(DatabaseSeeder::class);
-        $this->assertDatabaseCount('permissions', 10);
+        $this->assertDatabaseCount('permissions', 11);
         $this->assertDatabaseCount('roles', 3);
         $this->assertDatabaseCount('users', 0);
-        $this->assertCount(10, Role::findByName('Administrador')->permissions);
+        $this->assertCount(11, Role::findByName('Administrador')->permissions);
         $this->assertCount(3, Role::findByName('Auditor')->permissions);
     }
 }

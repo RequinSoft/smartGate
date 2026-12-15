@@ -22,17 +22,31 @@ Aplicación Laravel 13, Livewire 4 y MySQL/MariaDB para administrar RFID y consu
 
 ## Requisitos e instalación
 
-PHP 8.4 o superior para las dependencias fijadas (validado con PHP 8.5), Composer 2, Node compatible con Vite 8 (22.12+), MySQL 8 o MariaDB compatible. Extensiones PHP habituales de Laravel, PDO MySQL, cURL, mbstring, XML, ZIP y fileinfo. `mysqldump` debe estar disponible para los respaldos.
+PHP 8.4 o superior para las dependencias fijadas (validado con PHP 8.5), Composer 2, Node compatible con Vite 8 (20.19+ de la rama 20 o 22.12+), MySQL 8 o MariaDB compatible. Extensiones PHP habituales de Laravel, PDO MySQL, cURL, mbstring, XML, ZIP y fileinfo. `mysqldump` debe estar disponible para los respaldos.
 
 ### Instalador para un servidor nuevo
 
-[deploy/install.sh](deploy/install.sh) prepara un servidor Ubuntu desde cero y puede volver a ejecutarse para actualizar. Valida requisitos, crea o completa `.env` (incluye `APP_KEY` y `BACKUP_ARCHIVE_PASSWORD`), instala dependencias, compila los estilos, ajusta permisos de `storage/` y `bootstrap/cache/`, migra, crea el administrador y configura Apache y Supervisor (worker y programador).
+[deploy/install.sh](deploy/install.sh) prepara un servidor Ubuntu desde cero. Valida requisitos, crea `.env` (incluye `APP_KEY` y `BACKUP_ARCHIVE_PASSWORD`), instala dependencias, compila la interfaz, ajusta permisos de `storage/` y `bootstrap/cache/`, aplica migraciones y configura Apache y Supervisor (worker y programador). El administrador inicial se crea de forma interactiva con `--admin-email` o con el comando indicado al finalizar.
 
 ```bash
 sudo deploy/install.sh --create-db --admin-email admin@su-dominio.com --domain smartgate.su-dominio.com
 ```
 
 Opciones principales: `--dir`, `--repo`, `--branch`, `--web-user`, `--db-host/--db-name/--db-user/--db-password`, `--https`, `--install-packages`, `--skip-apache` y `--skip-supervisor`. Ejecute `deploy/install.sh --help` para la lista completa.
+
+### Actualización de un servidor existente
+
+1. En una ventana de mantenimiento, ponga el sitio en mantenimiento con `sudo -u www-data php artisan down` **antes de copiar o cambiar el código**, y pause el programador y el worker. Use el usuario web y los servicios que correspondan a su servidor. Guarde y verifique un respaldo de la base de datos, `.env`, `storage/` y la versión anterior.
+2. Despliegue la versión nueva completa, incluidos ambos archivos `*.lock`, sin reemplazar `.env`, `storage/` ni el `vendor/` existente. El actualizador instala las dependencias fijadas y genera `public/build`; no necesita copiar los activos compilados desde otra máquina.
+3. Desde el directorio de SmartGate, ejecute:
+
+   ```bash
+   sudo deploy/install.sh --update --backup-confirmed
+   ```
+
+   Use `--dir` si apunta a otra ruta, `--web-user` si no usa `www-data`, o `--name` si los programas de Supervisor no tienen el prefijo `smartgate`. Con `--skip-supervisor` debe detener y volver a iniciar el worker y el programador por su cuenta. Ejecute el actualizador en un solo servidor a la vez; en instalaciones con varios nodos, mantenga fuera de servicio los demás durante la actualización.
+
+El actualizador conserva `.env`, incluidos `APP_KEY`, la conexión de base de datos y la URL. No reconfigura Apache ni Supervisor, no vuelve a crear usuarios ni sincroniza permisos existentes. Aplica solo las migraciones pendientes, reconstruye las cachés, verifica el arranque por consola y vuelve a habilitar el sitio. Si falla después de activar el mantenimiento, lo deja activo: corrija el error antes de reintentar o restaurar el respaldo. No use `migrate:fresh` en producción. Después de actualizar, compruebe `/login` y el panel desde el navegador.
 
 ### Instalación manual
 
