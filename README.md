@@ -57,7 +57,7 @@ sudo find bootstrap/cache -maxdepth 1 -type f -name '*.php' \
 sudo -u www-data php artisan package:discover
 ```
 
-No ejecute Artisan como `root` ni dé permisos `777` al proyecto.
+Los permisos anteriores dan acceso al usuario de PHP, no necesariamente al usuario de su sesión SSH. En producción, revise las migraciones con `sudo -u www-data php artisan migrate:status` y, si hay migraciones pendientes, aplíquelas con `sudo -u www-data php artisan migrate --force` después de verificar el respaldo y durante la ventana de mantenimiento. Si usa `deploy/install.sh --update`, el actualizador aplica las migraciones por su cuenta. No ejecute Artisan como `root` ni dé permisos `777` al proyecto.
 
 ### Instalación manual
 
