@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Livewire\Workspace;
 use App\Models\Company;
+use App\Models\Device;
 use App\Models\Group;
+use App\Models\HikCentralDevice;
+use App\Models\Movement;
 use App\Models\Person;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -69,12 +72,14 @@ class AccessTest extends TestCase
         $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'companies'])
             ->call('createCompany')
             ->set('name', '   ')
-            ->call('saveCompany')->assertHasErrors(['name', 'companyShortName', 'location'])
-            ->set('name', ' Corporativo del Pacífico ')->set('companyShortName', 'CDP')->set('location', 'Guadalajara')
-            ->call('saveCompany')->assertHasNoErrors()->assertSet('showCompanyModal', false);
+            ->call('saveCompany')->assertHasErrors(['name', 'companyShortName'])->assertHasNoErrors('location')
+            ->set('name', ' Corporativo del Pacífico ')->set('companyShortName', 'CDP')->set('location', '  ')
+            ->call('saveCompany')->assertHasNoErrors()->assertSet('showCompanyModal', false)->assertSee('—');
 
         $company = Company::where('short_name', 'CDP')->firstOrFail();
-        $this->assertSame('Corporativo del Pacífico', $company->name);
+        $this->assertSame(['Corporativo del Pacífico', null], [$company->name, $company->location]);
+        $component->call('editCompany', $company->id)->assertSet('location', '')
+            ->set('location', 'Guadalajara')->call('saveCompany')->assertHasNoErrors();
         foreach (['Pacífico', 'CDP', 'Guadalajara'] as $term) {
             $component->set('search', $term)->assertSee('Corporativo del Pacífico')->assertDontSee('Almacenes Unidos');
         }
@@ -86,9 +91,10 @@ class AccessTest extends TestCase
 
         $this->assertModelMissing($company);
         $events = Activity::forSubject($company)->oldest('id')->get();
-        $this->assertSame(['created', 'updated', 'deleted'], $events->pluck('description')->all());
-        $this->assertSame('Guadalajara', $events[1]->getProperty('before.location'));
-        $this->assertSame('Zapopan', $events[2]->getProperty('before.location'));
+        $this->assertSame(['created', 'updated', 'updated', 'deleted'], $events->pluck('description')->all());
+        $this->assertNull($events[1]->getProperty('before.location'));
+        $this->assertSame('Guadalajara', $events[2]->getProperty('before.location'));
+        $this->assertSame('Zapopan', $events[3]->getProperty('before.location'));
         $this->get('/audit-companies')->assertOk()->assertSee('Corporativo del Pacífico')->assertSee('>Baja<', false);
     }
 
@@ -145,7 +151,7 @@ class AccessTest extends TestCase
     public function test_login_and_logout_are_audited_without_passwords(): void
     {
         $user = User::factory()->create(['password' => 'a-secure-password'])->assignRole('Administrador');
-        $this->post('/login', ['email' => $user->email, 'password' => 'a-secure-password'])->assertRedirect('/dashboard');
+        $this->post('/login', ['email' => $user->email, 'password' => 'a-secure-password'])->assertRedirect('/vehicle-events');
         $this->assertAuthenticatedAs($user);
         $this->post('/logout')->assertRedirect('/login');
         $this->assertGuest();
@@ -171,7 +177,7 @@ class AccessTest extends TestCase
         $this->get('/audit-devices')->assertOk();
 
         $operator = User::factory()->create()->assignRole('Operador');
-        $this->actingAs($operator)->get('/dashboard')->assertOk()->assertDontSee('Auditorías');
+        $this->actingAs($operator)->get('/vehicle-events')->assertOk()->assertDontSee('Auditorías');
         $this->get('/audit')->assertForbidden();
         $this->get('/audit-logins')->assertForbidden();
         $this->get('/audit-people')->assertForbidden();
@@ -246,6 +252,49 @@ class AccessTest extends TestCase
         $this->assertStringNotContainsString('new-secure-password', $json);
         $this->assertStringNotContainsString('device-user', $json);
         $this->assertDatabaseHas('devices', ['read_enabled' => false, 'write_enabled' => false]);
+    }
+
+    public function test_devices_belong_to_a_company_and_summary_counts_todays_events_per_company(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->assertSame(['summary', 'people-events', 'vehicle-events'], Workspace::menuGroupsFor($admin)['Panel']);
+        $devices = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
+            ->set('name', 'Manual')->set('model', 'DS-K1T341CMFW')->set('baseUrl', 'https://192.0.2.10')
+            ->set('username', 'u')->set('password', 'p')->set('location', 'Norte')->call('saveDevice')->assertHasNoErrors();
+        $manual = Device::sole();
+        $this->assertNull($manual->company_id);
+
+        $alpha = Company::create(['name' => 'Alpha', 'short_name' => 'AL']);
+        $first = HikCentralDevice::create(['index_code' => '37', 'name' => 'PORTON']);
+        $devices->call('addHikcentralDevice', $first->id)->assertHasNoErrors();
+        $this->assertSame($alpha->id, $first->fresh()->device->company_id);
+
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        $second = HikCentralDevice::create(['index_code' => '38', 'name' => 'BODEGA']);
+        $devices->call('addHikcentralDevice', $second->id)->assertHasErrors('device');
+        $this->assertNull($second->fresh()->device_id);
+        $devices->set('pendingCompany.'.$second->id, (string) $beta->id)->call('addHikcentralDevice', $second->id)->assertHasNoErrors();
+        $this->assertSame($beta->id, $second->fresh()->device->company_id);
+        $devices->call('editDevice', $manual->id)->assertSet('companyId', '')->call('saveDevice')->assertHasErrors('companyId')
+            ->set('companyId', (string) $alpha->id)->set('password', 'p')->call('saveDevice')->assertHasNoErrors();
+        $this->assertSame($alpha->id, $manual->fresh()->company_id);
+
+        $this->travelTo('2026-12-14 15:00:00');
+        $row = ['external_id' => 'x', 'event_type' => '1', 'direction' => 'entry', 'location' => 'Caseta', 'received_at' => now(), 'payload' => []];
+        Movement::create(['device_id' => $manual->id, 'occurred_at' => now(), 'external_id' => 'a'] + $row);
+        Movement::create(['device_id' => $first->fresh()->device_id, 'occurred_at' => now()->subHour(), 'external_id' => 'b'] + $row);
+        Movement::create(['device_id' => $second->fresh()->device_id, 'occurred_at' => now()->startOfDay()->subSecond(), 'external_id' => 'c'] + $row);
+        Person::create(['employee_number' => '1', 'name' => 'Activa']);
+        Person::create(['employee_number' => '2', 'name' => 'Baja', 'active' => false]);
+        Vehicle::create(['plate' => 'A-1', 'description' => 'Uno', 'ownership' => 'company']);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'summary'])
+            ->assertViewHas('summary', fn (array $summary) => $summary['active_people'] === 1 && $summary['active_vehicles'] === 1
+                && $summary['events_today'] === 2 && $summary['date'] === '2026-12-14'
+                && array_column($summary['companies'], 'events', 'name') === ['Alpha' => 2, 'Beta' => 0]
+                && array_column($summary['companies'], 'devices', 'name') === ['Alpha' => 2, 'Beta' => 1])
+            ->assertSeeInOrder(['Personas activas', 'Vehículos activos', 'Eventos registrados hoy', 'Alpha', 'Beta']);
+        $this->actingAs($admin)->get('/summary')->assertOk()->assertSee('Eventos del día por empresa');
     }
 
     public function test_person_modal_create_and_edit_flow(): void

@@ -8,6 +8,7 @@ use App\Models\Device;
 use App\Models\Movement;
 use App\Models\Person;
 use App\Models\Provisioning;
+use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\IsapiClient;
@@ -103,7 +104,7 @@ class RfidTest extends TestCase
     public function test_history_matches_event_time_not_current_owner_and_events_are_idempotent(): void
     {
         $service = app(RfidService::class);
-        $vehicle = Vehicle::create(['plate' => 'AAA-001', 'description' => 'Vehículo uno']);
+        $vehicle = Vehicle::create(['plate' => 'AAA-001', 'description' => 'Vehículo uno', 'ownership' => 'personal']);
         $this->travelTo(now()->startOfSecond());
         $assignment = $service->assign('000123', $this->person->id, $vehicle->id, [], $this->actor);
         $eventTime = now()->addMinute()->toIso8601String();
@@ -121,9 +122,45 @@ class RfidTest extends TestCase
         $this->assertDatabaseCount('movements', 1);
     }
 
+    public function test_company_vehicles_are_assigned_alone_and_locally_while_personal_vehicles_require_their_person(): void
+    {
+        $service = app(RfidService::class);
+        $company = Vehicle::create(['plate' => 'EMP-001', 'description' => 'Camioneta', 'ownership' => 'company']);
+        $personal = Vehicle::create(['plate' => 'PER-001', 'description' => 'Sedán', 'ownership' => 'personal']);
+        $legacy = Vehicle::create(['plate' => 'OLD-001', 'description' => 'Sin tipo']);
+        $inactive = Vehicle::create(['plate' => 'INA-001', 'description' => 'Baja', 'ownership' => 'company', 'active' => false]);
+        $rejected = [
+            ['personId', fn () => $service->assign('100', null, null, [], $this->actor)],
+            ['personId', fn () => $service->assign('101', null, $personal->id, [], $this->actor)],
+            ['personId', fn () => $service->assign('102', $this->person->id, $company->id, [], $this->actor)],
+            ['deviceIds', fn () => $service->assign('103', null, $company->id, [$this->device->id], $this->actor)],
+            ['vehicleId', fn () => $service->assign('104', $this->person->id, $legacy->id, [], $this->actor)],
+            ['vehicleId', fn () => $service->assign('105', null, $inactive->id, [], $this->actor)],
+        ];
+        foreach ($rejected as [$field, $attempt]) {
+            try {
+                $attempt();
+                $this->fail("Se esperaba rechazo en $field.");
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey($field, $exception->errors());
+            }
+        }
+        $this->assertDatabaseCount('rfid_assignments', 0);
+
+        $alone = $service->assign('200', null, $company->id, [], $this->actor);
+        $together = $service->assign('201', $this->person->id, $personal->id, [], $this->actor);
+        $this->assertSame([null, $company->id, $this->person->id, $personal->id], [$alone->person_id, $alone->vehicle_id, $together->person_id, $together->vehicle_id]);
+
+        $movement = app(RecordMovement::class)->record($this->device, ['serialNo' => 7, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '200']);
+        $this->assertSame([null, $company->id], [$movement->person_id, $movement->vehicle_id]);
+        RfidTag::create(['number' => '300']);
+        Livewire::test(Workspace::class, ['section' => 'rfid'])->assertSee('EMP-001')
+            ->set('number', '300')->set('personId', '')->set('vehicleId', (string) $personal->id)->call('assign')->assertHasErrors('personId');
+    }
+
     public function test_readers_define_direction_and_dashboard_shows_vehicle_tag_and_passage(): void
     {
-        $vehicle = Vehicle::create(['plate' => 'XYZ-987', 'description' => 'Pickup', 'brand' => 'Nissan', 'model' => 'NP300', 'color' => 'Blanco']);
+        $vehicle = Vehicle::create(['plate' => 'XYZ-987', 'description' => 'Pickup', 'brand' => 'Nissan', 'model' => 'NP300', 'color' => 'Blanco', 'ownership' => 'personal']);
         app(RfidService::class)->assign('000123', $this->person->id, $vehicle->id, [], $this->actor);
         $recorder = app(RecordMovement::class);
         $entry = $recorder->record($this->device, ['serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '000123', 'cardReaderNo' => 1]);
@@ -137,8 +174,11 @@ class RfidTest extends TestCase
             ->call('setReaderDirection', $exit->device_reader_id, 'exit')->assertHasNoErrors();
 
         $this->assertSame(['entry', 'exit'], [$entry->fresh()->direction, $exit->fresh()->direction]);
-        Livewire::test(Workspace::class, ['section' => 'dashboard'])
+        Livewire::test(Workspace::class, ['section' => 'vehicle-events'])
             ->assertSeeInOrder(['Entradas y salidas con tag', 'XYZ-987', 'Nissan · NP300 · Blanco', '000123', 'Salida', 'Lector 2', 'XYZ-987', '000123', 'Entrada', 'Lector 1']);
+        Livewire::test(Workspace::class, ['section' => 'people-events'])
+            ->assertSeeInOrder(['Entradas y salidas de personas', 'Persona Uno', '001', 'XYZ-987', '000123', 'Salida', 'Persona Uno', 'Entrada']);
+        $this->get('/dashboard')->assertRedirect('/vehicle-events');
         $this->assertSame('Entrada denegada', (new Movement(['direction' => 'entry', 'event_type' => '197634']))->passage());
         $this->assertSame('Salió', (new Movement(['direction' => 'exit', 'event_type' => '196893']))->passage());
     }

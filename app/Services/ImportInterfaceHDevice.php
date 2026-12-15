@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Company;
 use App\Models\Device;
 
 class ImportInterfaceHDevice
@@ -25,6 +26,7 @@ class ImportInterfaceHDevice
             $device->location = '';
             $device->read_enabled = false;
             $device->write_enabled = false;
+            $device->company_id = Company::onlyOne()?->id;
         }
 
         $device->save();

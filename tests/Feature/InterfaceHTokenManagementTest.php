@@ -82,7 +82,7 @@ class InterfaceHTokenManagementTest extends TestCase
 
         $this->actingAs($operator)->get('/interfaceh')->assertForbidden();
         Livewire::actingAs($operator)
-            ->test(Workspace::class, ['section' => 'dashboard'])
+            ->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('generateInterfaceHToken')
             ->assertForbidden();
         $this->assertDatabaseCount('interfaceh_api_tokens', 0);
@@ -97,7 +97,7 @@ class InterfaceHTokenManagementTest extends TestCase
         $this->assertMatchesRegularExpression('~<details class="nav-group"\s+open\s*>\s*<summary class="nav-title">\s*<span>Configuración</span>~', $response->getContent());
 
         $operator = User::factory()->create()->assignRole('Operador');
-        $this->actingAs($operator)->get('/dashboard')
+        $this->actingAs($operator)->get('/vehicle-events')
             ->assertOk()
             ->assertSee('Operativos')
             ->assertDontSee('Administrativos')

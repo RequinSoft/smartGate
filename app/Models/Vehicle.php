@@ -10,4 +10,14 @@ class Vehicle extends AuditedModel
     {
         return ['active' => 'boolean'];
     }
+
+    public function isPersonal(): bool
+    {
+        return $this->ownership === 'personal';
+    }
+
+    public function isCompany(): bool
+    {
+        return $this->ownership === 'company';
+    }
 }

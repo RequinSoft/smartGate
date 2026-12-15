@@ -11,10 +11,13 @@ use App\Models\HikCentralSync;
 use App\Models\Movement;
 use App\Models\Person;
 use App\Models\RfidAssignment;
+use App\Models\RfidTag;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Services\RfidService;
 use App\Support\Audit;
 use App\Support\HikCentralEventTypes;
+use App\Support\Settings;
 use Database\Seeders\RoleSeeder;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -22,6 +25,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use RuntimeException;
 use Spatie\Activitylog\Models\Activity;
@@ -93,8 +97,9 @@ class HikCentralSyncTest extends TestCase
     public function test_hikcentral_history_shows_the_twenty_latest_results_to_integration_users(): void
     {
         $importer = User::factory()->create()->givePermissionTo('integrations.manage');
-        $view = Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'integrations'])
+        $view = Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'logs-hikcentral'])
             ->assertSee('Aún no hay resultados de sincronización registrados.');
+        $this->assertSame(['logs-hikcentral'], Workspace::menuGroupsFor($importer)['Logs']);
 
         Audit::record('hikcentral.sync.completed', properties: ['resource' => 'people', 'manual' => true, 'count' => 12345]);
         for ($i = 0; $i < 18; $i++) {
@@ -105,13 +110,14 @@ class HikCentralSyncTest extends TestCase
         Audit::record('hikcentral.sync.requested');
 
         $view->call('$refresh')->assertSee('Tarjetas asignadas: 3');
-        $this->actingAs($importer)->get('/integrations')->assertOk()->assertSeeInOrder([
+        $this->actingAs($importer)->get('/integrations')->assertOk()->assertSee('Logs de sync de HikCentral')->assertDontSee('hikcentral-sync-result-');
+        $this->actingAs($importer)->get('/logs-hikcentral')->assertOk()->assertSeeInOrder([
             'Últimos intentos de sincronización', 'Grupos', 'Manual', 'Fallido', 'No se pudo conectar con HikCentral.',
             'Tarjetas', 'Automática', 'Completado', 'Tarjetas asignadas: 3', 'Omitidas: 0', 'Fotos guardadas: 0',
         ])->assertDontSee('Personas procesadas: 12345');
         $this->assertSame(20, substr_count($view->html(), 'wire:key="hikcentral-sync-result-'));
 
-        $this->actingAs(User::factory()->create()->assignRole('Operador'))->get('/integrations')->assertForbidden();
+        $this->actingAs(User::factory()->create()->assignRole('Operador'))->get('/logs-hikcentral')->assertForbidden();
     }
 
     public function test_automatic_jobs_use_each_saved_interval_and_skip_manual_or_disabled_resources(): void
@@ -237,7 +243,7 @@ class HikCentralSyncTest extends TestCase
             'properties->error_type' => 'TlsCertificate',
         ]);
         $admin = User::factory()->create()->assignRole('Administrador');
-        $this->actingAs($admin)->get('/integrations')->assertOk()
+        $this->actingAs($admin)->get('/logs-hikcentral')->assertOk()
             ->assertSee('No se pudo validar el certificado de HikCentral.')
             ->assertDontSee('internal connection details');
     }
@@ -281,7 +287,7 @@ class HikCentralSyncTest extends TestCase
 
         $this->assertFalse($moved->fresh()->active);
         $this->assertNotNull($movedCard->fresh()->revoked_at);
-        $this->actingAs($admin)->get('/integrations')->assertOk()->assertSee('Bajas aplicadas: 1');
+        $this->actingAs($admin)->get('/logs-hikcentral')->assertOk()->assertSee('Bajas aplicadas: 1');
     }
 
     public function test_tls_pin_must_be_a_sha256_public_key_fingerprint(): void
@@ -291,6 +297,63 @@ class HikCentralSyncTest extends TestCase
             ->set('hikcentralTlsPin', 'no-es-una-huella')->call('saveHikcentral')->assertHasErrors('hikcentralTlsPin')
             ->set('hikcentralTlsPin', 'sha256//3cOPMZK2JOX0Trw2XB6CiLnJzzyFcg/XGqCYn0EJgUg=')->call('saveHikcentral')->assertHasNoErrors();
         $this->assertDatabaseHas('settings', ['key' => 'hikcentral_tls_pin', 'value' => 'sha256//3cOPMZK2JOX0Trw2XB6CiLnJzzyFcg/XGqCYn0EJgUg=']);
+    }
+
+    public function test_vehicle_group_hides_its_records_and_turns_their_cards_into_vehicle_tags(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $fleet = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'VEHICULOS']);
+        $trucks = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '78', 'name' => 'CAMIONES', 'parent_id' => $fleet->id]);
+        $staff = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '10', 'name' => 'PLANTA']);
+        $pickup = Person::create(['employee_number' => 'V-1', 'name' => 'abc-123', 'hikcentral_id' => 'veh-1', 'group_id' => $fleet->id]);
+        $truck = Person::create(['employee_number' => 'V-2', 'name' => 'Camión 7', 'hikcentral_id' => 'veh-2', 'group_id' => $trucks->id]);
+        $worker = Person::create(['employee_number' => '001', 'name' => 'Operador Uno', 'hikcentral_id' => 'per-1', 'group_id' => $staff->id]);
+        $company = Vehicle::create(['plate' => 'ABC-123', 'description' => 'Pickup', 'ownership' => 'company']);
+        Vehicle::create(['plate' => 'PER-1', 'description' => 'Sedán', 'ownership' => 'personal']);
+
+        $settings = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'integrations'])
+            ->set('hikcentralInactiveGroup', '77')->call('saveHikcentralInactiveGroup')->assertHasNoErrors()
+            ->set('hikcentralVehicleGroup', '77')->call('saveHikcentralVehicleGroup')->assertHasErrors('hikcentralVehicleGroup')
+            ->set('hikcentralInactiveGroup', '')->call('saveHikcentralInactiveGroup')->assertHasNoErrors();
+        Person::query()->update(['active' => true]);
+        $settings->call('saveHikcentralVehicleGroup')->assertHasNoErrors();
+        $this->assertSame([false, false, true], [$pickup->fresh()->active, $truck->fresh()->active, $worker->fresh()->active]);
+        $this->actingAs($admin)->get('/people')->assertOk()->assertSee('Operador Uno')->assertDontSee('abc-123')->assertDontSee('Camión 7');
+        $this->get('/inactive-people')->assertOk()->assertDontSee('abc-123')->assertDontSee('Camión 7');
+
+        HikCentralSync::query()->update(['enabled' => false]);
+        HikCentralSync::findOrFail('cards')->update(['enabled' => true, 'configured_by' => $admin->id]);
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([
+                ['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'abc-123', 'orgIndexCode' => '77'],
+                ['personId' => 'veh-2', 'personCode' => 'V-2', 'personName' => 'Camión 7', 'orgIndexCode' => '78'],
+                ['personId' => 'per-1', 'personCode' => '001', 'personName' => 'Operador Uno', 'orgIndexCode' => '10'],
+            ]),
+            self::BASE.'/person/personCode/personInfo' => fn (Request $request) => Http::response(['code' => '0', 'data' => match ($request['personCode']) {
+                'V-1' => ['personCode' => 'V-1', 'personId' => 'veh-1', 'cards' => [['cardNo' => '7001'], ['cardNo' => '7002']]],
+                'V-2' => ['personCode' => 'V-2', 'personId' => 'veh-2', 'cards' => [['cardNo' => '7003']]],
+                default => ['personCode' => '001', 'personId' => 'per-1', 'cards' => [['cardNo' => '8001']]],
+            }]),
+        ]);
+        $this->runJob(manual: true);
+        $this->runJob(manual: true);
+
+        $this->assertSame(['7001', '7002', '7003'], RfidTag::where('for_vehicles', true)->orderBy('number')->pluck('number')->all());
+        $this->assertFalse(RfidTag::where('number', '8001')->sole()->for_vehicles);
+        $this->assertSame([[null, $company->id, '7001'], [null, $company->id, '7002'], [$worker->id, null, '8001']],
+            RfidAssignment::with('tag')->orderBy('id')->get()->map(fn ($a) => [$a->person_id, $a->vehicle_id, $a->tag->number])->all());
+        $latest = Activity::where('description', 'hikcentral.sync.completed')->latest('id')->first();
+        $this->assertSame([0, 0], [$latest->getProperty('vehicle_tags'), $latest->getProperty('vehicle_assigned')]);
+        $this->assertSame([3, 2], [Activity::where('description', 'hikcentral.sync.completed')->oldest('id')->first()->getProperty('vehicle_tags'),
+            Activity::where('description', 'hikcentral.sync.completed')->oldest('id')->first()->getProperty('vehicle_assigned')]);
+
+        try {
+            app(RfidService::class)->assign('7002', $worker->id, null, [], $admin);
+            $this->fail('Un tag de vehículo no debe asignarse a una persona sin vehículo.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('number', $exception->errors());
+        }
+        $this->actingAs($admin)->get('/rfid-tags')->assertOk()->assertSee('Para vehículos');
     }
 
     private function listing(array $rows): PromiseInterface
@@ -328,6 +391,21 @@ class HikCentralSyncTest extends TestCase
         $this->assertSame(['10.0.0.9', false], [$device->fresh()->ip_address, $device->fresh()->online]);
         $this->assertDatabaseMissing('hikcentral_devices', ['index_code' => '38']);
         $this->assertSame(1, Device::count());
+
+        $device->update(['username' => 'admin', 'password' => 'secret']);
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
+            ->call('deleteDevice', $device->id)->assertHasNoErrors()->assertSee('Agregar');
+        $this->assertSame(0, Device::count());
+        $this->assertNull($entry->fresh()->device_id);
+        $this->assertDatabaseHas('activity_log', ['description' => 'deleted', 'subject_type' => $device->getMorphClass(), 'subject_id' => $device->id]);
+        $this->assertStringNotContainsString('secret', Activity::where('description', 'deleted')->latest('id')->first()->properties->toJson());
+
+        $component->call('addHikcentralDevice', $entry->id)->assertHasNoErrors();
+        $again = Device::sole();
+        Movement::create(['device_id' => $again->id, 'external_id' => 'x:1', 'event_type' => '1', 'direction' => 'entry', 'location' => 'Caseta',
+            'occurred_at' => now(), 'received_at' => now(), 'payload' => []]);
+        $component->call('deleteDevice', $again->id)->assertHasErrors('device');
+        $this->assertSame([1, $again->id], [Device::count(), $entry->fresh()->device_id]);
     }
 
     public function test_events_are_read_only_for_doors_of_added_devices_and_recorded_once(): void
@@ -369,6 +447,37 @@ class HikCentralSyncTest extends TestCase
             Activity::where('description', 'hikcentral.sync.completed')->latest('id')->first()->getProperty('rejected_types')]);
         $admin = User::factory()->create()->assignRole('Administrador');
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'movements'])->assertSee('Rostro autorizado');
+    }
+
+    public function test_events_catch_up_rereads_from_start_of_previous_day_and_only_when_automatic(): void
+    {
+        HikCentralSync::findOrFail('people')->update(['enabled' => true, 'interval_minutes' => 0]);
+        HikCentralSync::findOrFail('events')->update(['enabled' => true, 'interval_minutes' => 0]);
+        $device = Device::create(['source' => 'hikcentral', 'name' => 'PORTON', 'model' => 'DS-K1T341CMFW', 'location' => 'Caseta', 'direction' => 'entry']);
+        HikCentralDevice::create(['index_code' => '37', 'name' => 'PORTON'])->device()->associate($device)->save();
+        $this->travelTo('2026-12-15 05:59:00'); // 23:59 of 2026-12-14 in America/Mexico_City
+        Settings::put(['timezone' => 'America/Mexico_City']);
+        $sync = HikCentralSync::findOrFail('events');
+        $sync->update(['synced_until' => now()->subMinutes(5)]);
+        Http::fake([
+            self::BASE.'/acsDoor/acsDoorList' => $this->listing([['doorIndexCode' => '54', 'acsDevIndexCode' => '37', 'doorName' => 'Porton_Door_1']]),
+            'https://hikcentral.example/artemis/api/acs/v1/door/events' => Http::response(['code' => '0', 'msg' => 'Success', 'data' => ['total' => 0, 'pageNo' => 1, 'pageSize' => 100]]),
+        ]);
+
+        Queue::fake();
+        SyncHikCentral::dispatchEventsCatchUp(1);
+        Queue::assertNothingPushed();
+        $sync->update(['interval_minutes' => 60]);
+        SyncHikCentral::dispatchEventsCatchUp(1);
+        Queue::assertPushed(SyncHikCentral::class, fn (SyncHikCentral $job) => $job->catchUpDays === 1 && ! $job->manual);
+
+        app()->call([new SyncHikCentral(catchUpDays: 1), 'handle']);
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/door/events') && $request['startTime'] === '2026-12-13T00:00:00-06:00');
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/person/personList'));
+        $this->assertTrue(HikCentralSync::findOrFail('events')->synced_until->gt($sync->synced_until));
+        $this->assertSame(1, Activity::where('description', 'hikcentral.sync.completed')->where('properties->catch_up_days', 1)->count());
+        $this->assertSame(['sync', 'catch-up'], [(new SyncHikCentral)->uniqueId(), (new SyncHikCentral(catchUpDays: 7))->uniqueId()]);
     }
 
     private function runJob(bool $manual = false): void

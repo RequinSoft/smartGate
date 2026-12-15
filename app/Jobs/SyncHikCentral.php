@@ -7,6 +7,8 @@ use App\Models\User;
 use App\Services\ImportPeople;
 use App\Services\SyncHikCentralDirectory;
 use App\Support\Audit;
+use App\Support\Settings;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -22,15 +24,33 @@ class SyncHikCentral implements ShouldBeUnique, ShouldQueue
 
     public int $tries = 1;
 
+    public int $maxExceptions = 1;
+
     public int $timeout = 1800;
 
     public int $uniqueFor = 3600;
 
-    public function __construct(public bool $manual = false) {}
+    /**
+     * @param  int|null  $catchUpDays  Re-reads only events since 00:00 of this many days ago, as a safety net for late uploads.
+     */
+    public function __construct(public bool $manual = false, public ?int $catchUpDays = null)
+    {
+        // A catch-up waits for a running sync instead of being discarded; a real failure still stops it at the first exception.
+        if ($catchUpDays !== null) {
+            $this->tries = 30;
+        }
+    }
+
+    public function uniqueId(): string
+    {
+        return $this->catchUpDays === null ? 'sync' : 'catch-up';
+    }
 
     public function middleware(): array
     {
-        return [(new WithoutOverlapping('hikcentral-import'))->shared()->dontRelease()->expireAfter(1860)];
+        $overlapping = (new WithoutOverlapping('hikcentral-import'))->shared()->expireAfter(1860);
+
+        return [$this->catchUpDays === null ? $overlapping->dontRelease() : $overlapping->releaseAfter(60)];
     }
 
     public static function dispatchDue(): void
@@ -40,16 +60,27 @@ class SyncHikCentral implements ShouldBeUnique, ShouldQueue
         }
     }
 
+    public static function dispatchEventsCatchUp(int $days): void
+    {
+        if (HikCentralSync::enabled()->where('interval_minutes', '>', 0)->whereKey('events')->exists()) {
+            self::dispatch(catchUpDays: $days);
+        }
+    }
+
     public function handle(ImportPeople $people, SyncHikCentralDirectory $directory): void
     {
         $failed = [];
         foreach (HikCentralSync::RESOURCES as $resource => $label) {
             $sync = HikCentralSync::query()->findOrFail($resource);
-            if (! $sync->enabled || (! $this->manual && ! $sync->isDue())) {
+            if ($this->catchUpDays !== null) {
+                if ($resource !== 'events' || ! $sync->enabled || $sync->interval_minutes <= 0) {
+                    continue;
+                }
+            } elseif (! $sync->enabled || (! $this->manual && ! $sync->isDue())) {
                 continue;
             }
             $sync->update(['last_started_at' => now()]);
-            $context = ['resource' => $resource, 'manual' => $this->manual];
+            $context = ['resource' => $resource, 'manual' => $this->manual, 'catch_up_days' => $this->catchUpDays];
             try {
                 $result = match ($resource) {
                     'people' => ['count' => $people->run()],
@@ -57,7 +88,7 @@ class SyncHikCentral implements ShouldBeUnique, ShouldQueue
                     'cards' => $directory->cards($this->cardActor($sync)),
                     'photos' => $directory->photos(),
                     'devices' => $directory->devices(),
-                    'events' => $directory->events($sync),
+                    'events' => $directory->events($sync, $this->catchUpFrom()),
                 };
             } catch (ConnectionException|RuntimeException|ValidationException $exception) {
                 $failed[] = $label;
@@ -74,6 +105,12 @@ class SyncHikCentral implements ShouldBeUnique, ShouldQueue
         if ($failed !== []) {
             throw new RuntimeException('Sincronización de HikCentral incompleta: '.implode(', ', $failed).'. Consulte la auditoría.');
         }
+    }
+
+    private function catchUpFrom(): ?CarbonImmutable
+    {
+        return $this->catchUpDays === null ? null
+            : CarbonImmutable::now(Settings::timezone())->startOfDay()->subDays($this->catchUpDays)->utc();
     }
 
     private function cardActor(HikCentralSync $sync): User

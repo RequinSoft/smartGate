@@ -10,7 +10,7 @@
 </head>
 <body>
     <header class="topbar">
-        <a href="{{ route('dashboard') }}" class="brand">Smart<span>Gate</span></a>
+        <a href="{{ route('vehicle-events') }}" class="brand">Smart<span>Gate</span></a>
         <span class="muted">Control de acceso · Trazabilidad RFID</span>
         @auth
             <div class="account">{{ auth()->user()->name }}

@@ -1,6 +1,6 @@
 <div>
     <div class="page-heading">
-        <div><div class="eyebrow">SMARTGATE / {{ $isAudit ? 'AUDITORÍAS' : 'GESTIÓN' }}</div><h1>{{ \App\Livewire\Workspace::SECTIONS[$section][0] }}</h1></div>
+        <div><div class="eyebrow">SMARTGATE / {{ $isAudit ? 'AUDITORÍAS' : (str_starts_with($section, 'logs-') ? 'LOGS' : 'GESTIÓN') }}</div><h1>{{ \App\Livewire\Workspace::SECTIONS[$section][0] }}</h1></div>
         <span class="badge">{{ \App\Support\Settings::timezone() }} · {{ \App\Support\Settings::local(now(), 'Y-m-d') }}</span>
     </div>
     @if(session('status'))<div role="status" class="alert success">{{ session('status') }}</div>@endif
@@ -93,9 +93,9 @@
                 <x-input label="Buscar RFID" wire:model.live.debounce.400ms="search" />
                 <button type="button" wire:click="createRfid">+ Añadir RFID</button>
             </div>
-            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Fecha de registro</th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>{{ \App\Support\Settings::local($row->created_at) }}</td></tr>
-                @empty<tr><td colspan="2" class="empty">No hay RFID registrados.</td></tr>@endforelse
+            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th><th>Fecha de registro</th></tr></thead><tbody>
+                @forelse($rows as $row)<tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>@if($row->for_vehicles)<span class="badge">Para vehículos</span>@else<span class="muted">General</span>@endif</td><td>{{ \App\Support\Settings::local($row->created_at) }}</td></tr>
+                @empty<tr><td colspan="3" class="empty">No hay RFID registrados.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showRfidModal)
@@ -128,14 +128,15 @@
                 <div class="form-grid">
                     <x-select label="RFID registrado" wire:model="number" required>
                         <option value="">Seleccionar…</option>
-                        @foreach($rfidTags as $item)<option value="{{ $item->number }}">{{ $item->number }}</option>@endforeach
+                        @foreach($rfidTags as $item)<option value="{{ $item->number }}">{{ $item->number }}{{ $item->for_vehicles ? ' · vehículo' : '' }}</option>@endforeach
                     </x-select>
-                    <x-select label="Persona responsable" wire:model="personId" required>
-                        <option value="">Seleccionar…</option>
+                    <x-select label="Persona responsable" wire:model="personId">
+                        <option value="">Sin persona (solo vehículos de la empresa)</option>
                         @foreach($people->where('active', true) as $item)<option value="{{ $item->id }}">{{ $item->employee_number }} · {{ $item->name }}</option>@endforeach
                     </x-select>
-                    <x-select label="Vehículo (opcional)" wire:model="vehicleId"><option value="">Sin vehículo</option>@foreach($vehicles as $item)<option value="{{ $item->id }}">{{ $item->plate }}</option>@endforeach</x-select>
+                    <x-select label="Vehículo (opcional)" wire:model="vehicleId"><option value="">Sin vehículo</option>@foreach($vehicles->where('active', true) as $item)<option value="{{ $item->id }}">{{ $item->plate }} · {{ \App\Models\Vehicle::OWNERSHIP_TYPES[$item->ownership] ?? 'Sin tipo' }}</option>@endforeach</x-select>
                 </div>
+                <p class="muted">Un vehículo personal se asigna junto con su persona responsable; un vehículo de la empresa se asigna sin persona y solo de forma local.</p>
                 <fieldset><legend>Enviar a dispositivos habilitados</legend>
                     @forelse($devices->where('write_enabled', true) as $item)
                         <label class="check"><input type="checkbox" wire:model="deviceIds" value="{{ $item->id }}">{{ $item->name }} · {{ $item->location }}</label>
@@ -152,7 +153,7 @@
                 <button type="button" wire:click="createAssignment">+ Añadir asignación</button>
             </div>
             <div class="table-wrap"><table><thead><tr><th>RFID</th><th>Persona</th><th>Vehículo</th><th>Desde</th><th>Revocada</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="assignment-{{ $row->id }}"><td>{{ $row->tag->number }}</td><td>{{ $row->person->name }}</td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->assigned_at) }}</td><td>{{ $row->revoked_at ? \App\Support\Settings::local($row->revoked_at) : 'Activa' }}</td><td>@unless($row->revoked_at)<button class="danger" wire:click="revoke({{ $row->id }})" wire:confirm="¿Revocar este RFID y solicitar la baja en todos sus equipos?">Revocar</button>@endunless</td></tr>
+                @forelse($rows as $row)<tr wire:key="assignment-{{ $row->id }}"><td>{{ $row->tag->number }}</td><td>{{ $row->person?->name ?? '—' }}</td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->assigned_at) }}</td><td>{{ $row->revoked_at ? \App\Support\Settings::local($row->revoked_at) : 'Activa' }}</td><td>@unless($row->revoked_at)<button class="danger" wire:click="revoke({{ $row->id }})" wire:confirm="¿Revocar este RFID y solicitar la baja en todos sus equipos?">Revocar</button>@endunless</td></tr>
                 @empty<tr><td colspan="6" class="empty">No hay asignaciones.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -175,12 +176,14 @@
                     <thead><tr><th>Nombre</th><th>Nombre corto</th><th>Ubicación</th><th>Acciones</th></tr></thead>
                     <tbody>
                         @forelse($rows as $row)
-                            @php($mapsUrl = \App\Support\GoogleMapsLocation::url($row->location))
+                            @php($mapsUrl = \App\Support\GoogleMapsLocation::url($row->location ?? ''))
                             <tr wire:key="company-{{ $row->id }}">
                                 <td>{{ $row->name }}</td>
                                 <td>{{ $row->short_name }}</td>
                                 <td>
-                                    @if($mapsUrl !== $row->location)
+                                    @if($row->location === null || $row->location === '')
+                                        <span class="muted">—</span>
+                                    @elseif($mapsUrl !== $row->location)
                                         <div class="wrap-anywhere">{{ $row->location }}</div>
                                     @endif
                                     @if($mapsUrl)
@@ -214,7 +217,7 @@
                         <div class="form-grid">
                             <x-input label="Nombre" wire:model="name" required maxlength="255" autofocus />
                             <x-input label="Nombre corto" wire:model="companyShortName" required maxlength="255" />
-                            <x-input label="Ubicación" wire:model="location" required :maxlength="\App\Support\GoogleMapsLocation::MAX_URL_LENGTH" aria-describedby="company-location-help" />
+                            <x-input label="Ubicación (opcional)" wire:model="location" :maxlength="\App\Support\GoogleMapsLocation::MAX_URL_LENGTH" aria-describedby="company-location-help" />
                         </div>
                         <p id="company-location-help" class="muted small">Escriba una dirección completa, use coordenadas (latitud, longitud) o pegue el enlace que obtiene en Google Maps con Compartir → Copiar enlace.</p>
                         <div class="actions">
@@ -239,6 +242,12 @@
                     <x-input :label="$editingId ? 'Contraseña (vacía = sin cambios)' : 'Contraseña'" wire:model="password" type="password" autocomplete="new-password" />
                     <x-input label="Ubicación / punto de acceso" wire:model="location" required />
                     <x-select label="Sentido del punto de lectura" wire:model="direction"><option value="unknown">No determinado</option><option value="entry">Entrada</option><option value="exit">Salida</option></x-select>
+                    @if($companies->isNotEmpty())
+                        <x-select label="Empresa" wire:model="companyId" :required="$companies->count() >= 2">
+                            <option value="">{{ $companies->count() === 1 ? 'Automática: '.$companies->first()->name : 'Seleccionar…' }}</option>
+                            @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
+                        </x-select>
+                    @endif
                 </div>
                 <label class="check"><input type="checkbox" wire:model="readEnabled"> Lectura ISAPI validada y habilitada</label>
                 <label class="check"><input type="checkbox" wire:model="writeEnabled"> Escritura ISAPI validada y habilitada</label>
@@ -247,10 +256,10 @@
         </section>
         <section class="card">
             <h2>Disponibles en HikCentral</h2>
-            <p class="muted">Equipos obtenidos en la última sincronización de HikCentral. No forman parte del sistema hasta que los agregue; después complete su URL ISAPI, credenciales y ubicación.</p>
-            <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo / serie</th><th>IP / estado</th><th>Protocolo</th><th></th></tr></thead><tbody>
-                @forelse($hikcentralDevices as $item)<tr wire:key="hikcentral-device-{{ $item->id }}"><td>{{ $item->name }}<br><small>ID {{ $item->index_code }}</small></td><td>{{ \App\Services\ImportInterfaceHDevice::modelFromSerial($item->code) ?? '—' }}@if($item->code)<br><small>{{ $item->code }}</small>@endif</td><td>{{ $item->ip_address ? $item->ip_address.($item->port ? ':'.$item->port : '') : '—' }}@if($item->online !== null)<br><small>{{ $item->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $item->treaty_type ?? '—' }}</td><td><button wire:click="addHikcentralDevice({{ $item->id }})">Agregar</button></td></tr>
-                @empty<tr><td colspan="5" class="empty">No hay equipos pendientes. Habilite «Dispositivos» en la sincronización de HikCentral (Configuración › HikCentral).</td></tr>@endforelse
+            <p class="muted">Equipos obtenidos en la última sincronización de HikCentral. No forman parte del sistema hasta que los agregue; después complete su URL ISAPI, credenciales y ubicación.@if($companies->count() === 1) Se asignarán a la empresa <strong>{{ $companies->first()->name }}</strong>.@elseif($companies->count() >= 2) Elija la empresa de cada equipo antes de agregarlo.@endif</p>
+            <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo / serie</th><th>IP / estado</th><th>Protocolo</th>@if($companies->count() >= 2)<th>Empresa</th>@endif<th></th></tr></thead><tbody>
+                @forelse($hikcentralDevices as $item)<tr wire:key="hikcentral-device-{{ $item->id }}"><td>{{ $item->name }}<br><small>ID {{ $item->index_code }}</small></td><td>{{ \App\Services\ImportInterfaceHDevice::modelFromSerial($item->code) ?? '—' }}@if($item->code)<br><small>{{ $item->code }}</small>@endif</td><td>{{ $item->ip_address ? $item->ip_address.($item->port ? ':'.$item->port : '') : '—' }}@if($item->online !== null)<br><small>{{ $item->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $item->treaty_type ?? '—' }}</td>@if($companies->count() >= 2)<td><select aria-label="Empresa de {{ $item->name }}" wire:model="pendingCompany.{{ $item->id }}"><option value="">Seleccionar…</option>@foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->short_name }}</option>@endforeach</select></td>@endif<td><button wire:click="addHikcentralDevice({{ $item->id }})">Agregar</button></td></tr>
+                @empty<tr><td colspan="{{ $companies->count() >= 2 ? 6 : 5 }}" class="empty">No hay equipos pendientes. Habilite «Dispositivos» en la sincronización de HikCentral (Configuración › HikCentral).</td></tr>@endforelse
             </tbody></table></div>
         </section>
         @can('devices.manage')
@@ -266,7 +275,7 @@
         @endcan
         <section class="card">
             <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo</th><th>IP / estado</th><th>Ubicación</th><th>Lectura / escritura</th><th>Última lectura</th><th>Error</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif</div></td></tr>
+                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small><br><small>{{ $row->company?->name ?? 'Sin empresa' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif<button class="danger" wire:click="deleteDevice({{ $row->id }})" wire:confirm="¿Eliminar este dispositivo de SmartGate? Si sigue en HikCentral volverá a la lista de disponibles. Solo es posible si no tiene movimientos ni envíos de RFID." wire:loading.attr="disabled" wire:target="deleteDevice">Eliminar</button></div></td></tr>
                 @empty<tr><td colspan="8" class="empty">Registre sus puntos de acceso.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -368,6 +377,29 @@
             @endcan
         </section>
         <section class="card">
+            <h2>Grupo de vehículos</h2>
+            <p>Los registros de este grupo de HikCentral, o de sus subgrupos, representan vehículos. No se listan en Personal y sus tarjetas se registran como <strong>tags de vehículo</strong> en la sincronización de Tarjetas; si el nombre o código coincide con la placa de un vehículo de la empresa activo, el tag se le asigna automáticamente.</p>
+            <p class="muted small">Un tag de vehículo solo puede asignarse a un vehículo (solo o junto con su persona responsable). Se aplica al guardar y en cada sincronización de grupos.</p>
+            @can('settings.manage')
+                <form wire:submit="saveHikcentralVehicleGroup">
+                    <div class="form-grid">
+                        <x-select label="Grupo de HikCentral para vehículos" wire:model="hikcentralVehicleGroup">
+                            <option value="">Sin grupo de vehículos</option>
+                            @foreach($hikcentralGroups as $hikGroup)
+                                <option value="{{ $hikGroup->hikcentral_index_code }}" wire:key="vehicle-group-{{ $hikGroup->id }}">{{ $hikGroup->name }}</option>
+                            @endforeach
+                        </x-select>
+                    </div>
+                    @if($hikcentralGroups->isEmpty())<p class="muted small">Sincronice los grupos de HikCentral para poder elegir uno.</p>@endif
+                    <div class="actions"><button type="submit" wire:loading.attr="disabled" wire:target="saveHikcentralVehicleGroup">Guardar grupo de vehículos</button></div>
+                </form>
+            @else
+                <p>{{ $hikcentralGroups->firstWhere('hikcentral_index_code', $hikcentralVehicleGroup)?->name ?? 'Sin grupo de vehículos' }}</p>
+            @endcan
+        </section>
+        <p class="muted small">Los resultados de cada sincronización se consultan en <a href="{{ route('logs-hikcentral') }}">Logs › Logs de sync de HikCentral</a>.</p>
+    @elseif($section === 'logs-hikcentral')
+        <section class="card">
             <div class="toolbar">
                 <h2>Últimos intentos de sincronización</h2>
                 <button type="button" class="secondary" wire:click="$refresh" wire:loading.attr="disabled">Actualizar historial</button>
@@ -419,23 +451,53 @@
             <p class="muted small">Configure el token generado como token Bearer de la conexión SmartGate en interfazH. Use HTTPS y no lo incluya en el repositorio ni en tickets o bitácoras.</p>
             <p class="muted small">La API recibe lotes en <code>POST /api/devices</code>, <code>/api/doors</code>, <code>/api/groups</code>, <code>/api/personnel</code> y <code>/api/events</code>. La prueba de conexión es <code>POST /api/connection</code>.</p>
         </section>
-    @elseif(in_array($section, ['movements', 'dashboard']))
-        @if($section === 'dashboard')
-            <section class="card" wire:poll.30s>
-                <h2>Entradas y salidas con tag</h2>
-                <p class="muted small">Últimos 20 movimientos con tag. El vehículo es el ligado al tag en Asignaciones RFID a la fecha del evento; el sentido corresponde al lector. Se actualiza cada 30 segundos.</p>
-                <div class="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Vehículo</th><th>Tag</th><th>Movimiento</th><th>Punto de acceso</th></tr></thead><tbody>
-                    @forelse($tagMovements as $movement)<tr wire:key="tag-movement-{{ $movement->id }}">
-                        <td>{{ \App\Support\Settings::local($movement->occurred_at, 'Y-m-d') }}<br><strong>{{ \App\Support\Settings::local($movement->occurred_at, 'H:i:s') }}</strong></td>
-                        <td>@if($movement->vehicle)<strong>{{ $movement->vehicle->plate }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small>@else<span class="muted">Sin vehículo asignado</span>@endif @if($movement->person)<br><small>{{ $movement->person->name }}</small>@endif</td>
-                        <td>{{ $movement->card_number }}</td>
-                        <td>@php($passage = $movement->passage())<span @class(['badge', 'badge-entry' => in_array($passage, ['Entró', 'Entrada']), 'badge-exit' => in_array($passage, ['Salió', 'Salida']), 'badge-denied' => str_contains($passage, 'denegad')])>{{ $passage }}</span>@if($label = \App\Support\HikCentralEventTypes::label($movement->event_type))<br><small>{{ $label }}</small>@endif</td>
-                        <td>{{ $movement->device->name }}<br><small>{{ $movement->reader?->label() ?? $movement->location }}</small></td>
-                    </tr>@empty<tr><td colspan="5" class="empty">Aún no hay movimientos con tag.</td></tr>@endforelse
+    @elseif($section === 'summary')
+        <div wire:poll.60s>
+            <div class="stats">
+                <section class="card"><span>Personas activas</span><strong>{{ $summary['active_people'] }}</strong><a class="muted small" href="{{ route('people') }}">Ver personal</a></section>
+                <section class="card"><span>Vehículos activos</span><strong>{{ $summary['active_vehicles'] }}</strong><a class="muted small" href="{{ route('vehicles') }}">Ver vehículos</a></section>
+                <section class="card"><span>Eventos registrados hoy · {{ $summary['date'] }}</span><strong>{{ $summary['events_today'] }}</strong><a class="muted small" href="{{ route('movements') }}">Ver movimientos</a></section>
+            </div>
+            <section class="card">
+                <h2>Eventos del día por empresa</h2>
+                <p class="muted small">Se cuentan los eventos de hoy ({{ \App\Support\Settings::timezone() }}) según la empresa de cada dispositivo. Asigne la empresa en Dispositivos. Se actualiza cada 60 segundos.</p>
+                <div class="table-wrap"><table><thead><tr><th>Empresa</th><th>Nombre corto</th><th>Dispositivos</th><th>Eventos hoy</th></tr></thead><tbody>
+                    @forelse($summary['companies'] as $company)<tr wire:key="summary-company-{{ $loop->index }}"><td>{{ $company['name'] }}</td><td>{{ $company['short_name'] }}</td><td>{{ $company['devices'] }}</td><td><strong>{{ $company['events'] }}</strong></td></tr>
+                    @empty<tr><td colspan="4" class="empty">Registre empresas en Administrativos › Empresas y asígnelas a los dispositivos.</td></tr>@endforelse
                 </tbody></table></div>
             </section>
-            <div class="stats"><section class="card"><span>Eventos en el período</span><strong>{{ $rows->total() }}</strong></section><section class="card"><span>Personal activo</span><strong>{{ $people->where('active', true)->count() }}</strong></section><section class="card"><span>Vehículos activos</span><strong>{{ $vehicles->where('active', true)->count() }}</strong></section></div>
+        </div>
+    @elseif(in_array($section, ['movements', 'people-events', 'vehicle-events']))
+        @if($section === 'vehicle-events')
+            <section class="card" wire:poll.30s>
+                <h2>Entradas y salidas con tag</h2>
+                <p class="muted small">Últimos 20 movimientos atribuidos a un vehículo. El vehículo es el ligado al tag en Asignaciones RFID a la fecha del evento; el sentido corresponde al lector. Se actualiza cada 30 segundos.</p>
+                <div class="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Vehículo</th><th>Tag</th><th>Movimiento</th><th>Punto de acceso</th></tr></thead><tbody>
+                    @forelse($recentEvents as $movement)<tr wire:key="vehicle-event-{{ $movement->id }}">
+                        <td>{{ \App\Support\Settings::local($movement->occurred_at, 'Y-m-d') }}<br><strong>{{ \App\Support\Settings::local($movement->occurred_at, 'H:i:s') }}</strong></td>
+                        <td><strong>{{ $movement->vehicle->plate }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small>@if($movement->person)<br><small>{{ $movement->person->name }}</small>@endif</td>
+                        <td>{{ $movement->card_number ?? '—' }}</td>
+                        <td>@php($passage = $movement->passage())<span @class(['badge', 'badge-entry' => in_array($passage, ['Entró', 'Entrada']), 'badge-exit' => in_array($passage, ['Salió', 'Salida']), 'badge-denied' => str_contains($passage, 'denegad')])>{{ $passage }}</span>@if($label = \App\Support\HikCentralEventTypes::label($movement->event_type))<br><small>{{ $label }}</small>@endif</td>
+                        <td>{{ $movement->device->name }}<br><small>{{ $movement->reader?->label() ?? $movement->location }}</small></td>
+                    </tr>@empty<tr><td colspan="5" class="empty">Aún no hay movimientos de vehículos.</td></tr>@endforelse
+                </tbody></table></div>
+            </section>
+        @elseif($section === 'people-events')
+            <section class="card" wire:poll.30s>
+                <h2>Entradas y salidas de personas</h2>
+                <p class="muted small">Últimos 20 movimientos atribuidos a una persona, por tarjeta, rostro u otra credencial reconocida por el equipo. El sentido corresponde al lector. Se actualiza cada 30 segundos.</p>
+                <div class="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Persona</th><th>Credencial</th><th>Movimiento</th><th>Punto de acceso</th></tr></thead><tbody>
+                    @forelse($recentEvents as $movement)<tr wire:key="person-event-{{ $movement->id }}">
+                        <td>{{ \App\Support\Settings::local($movement->occurred_at, 'Y-m-d') }}<br><strong>{{ \App\Support\Settings::local($movement->occurred_at, 'H:i:s') }}</strong></td>
+                        <td><strong>{{ $movement->person->name }}</strong><br><small>{{ $movement->person->employee_number }}{{ $movement->person->department ? ' · '.$movement->person->department : '' }}</small>@if($movement->vehicle)<br><small>{{ $movement->vehicle->plate }}</small>@endif</td>
+                        <td>{{ $movement->card_number ?? 'Sin tarjeta' }}</td>
+                        <td>@php($passage = $movement->passage())<span @class(['badge', 'badge-entry' => in_array($passage, ['Entró', 'Entrada']), 'badge-exit' => in_array($passage, ['Salió', 'Salida']), 'badge-denied' => str_contains($passage, 'denegad')])>{{ $passage }}</span>@if($label = \App\Support\HikCentralEventTypes::label($movement->event_type))<br><small>{{ $label }}</small>@endif</td>
+                        <td>{{ $movement->device->name }}<br><small>{{ $movement->reader?->label() ?? $movement->location }}</small></td>
+                    </tr>@empty<tr><td colspan="5" class="empty">Aún no hay movimientos de personas.</td></tr>@endforelse
+                </tbody></table></div>
+            </section>
         @endif
+        @if($section === 'movements')
         <section class="card">
             <h2>Seguimiento por persona, RFID y vehículo</h2>
             <form wire:submit="applyFilters">
@@ -455,6 +517,7 @@
                 @empty<tr><td colspan="7" class="empty">No hay movimientos para los filtros seleccionados.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
+        @endif
     @elseif($isAudit)
         <section class="card">
             <h2>Bitácora de operaciones</h2>

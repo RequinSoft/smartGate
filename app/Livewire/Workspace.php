@@ -29,6 +29,7 @@ use App\Support\AuditLog;
 use App\Support\GoogleMapsLocation;
 use App\Support\HikCentralEventTypes;
 use App\Support\Settings;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -55,7 +56,9 @@ class Workspace extends Component
     use WithPagination;
 
     public const SECTIONS = [
-        'dashboard' => ['Panel', 'movements.view'],
+        'summary' => ['Resumen', 'movements.view'],
+        'people-events' => ['Eventos de personas', 'movements.view'],
+        'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
         'people' => ['Personal', 'people.manage'],
         'vehicles' => ['Vehículos', 'vehicles.manage'],
         'inactive-people' => ['Personal inactivo', 'people.manage'],
@@ -79,6 +82,7 @@ class Workspace extends Component
         'audit-rfid' => ['Asignaciones RFID', 'audit.view'],
         'audit-users' => ['Usuarios', 'audit.view'],
         'audit-roles' => ['Roles', 'audit.view'],
+        'logs-hikcentral' => ['Logs de sync de HikCentral', 'integrations.manage'],
         'users' => ['Usuarios y roles', 'users.manage'],
         'backups' => ['Respaldos', 'backups.manage'],
         'smtp' => ['Correo SMTP', 'settings.manage'],
@@ -86,15 +90,19 @@ class Workspace extends Component
     ];
 
     public const MENU_GROUPS = [
-        'Operativos' => ['dashboard', 'people', 'vehicles', 'rfid-tags', 'rfid', 'movements'],
-        'Inactivos' => ['inactive-people', 'inactive-vehicles'],
+        'Panel' => ['summary', 'people-events', 'vehicle-events'],
+        'Operativos' => ['people', 'vehicles', 'rfid-tags', 'rfid', 'movements'],
         'Administrativos' => ['companies', 'devices', 'groups', 'users'],
-        'Auditorías' => ['audit', 'audit-logins', 'audit-people', 'audit-vehicles', 'audit-companies', 'audit-devices', 'audit-groups', 'audit-rfid-tags', 'audit-rfid', 'audit-users', 'audit-roles'],
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
+        'Logs' => ['logs-hikcentral'],
+        'Auditorías' => ['audit', 'audit-logins', 'audit-people', 'audit-vehicles', 'audit-companies', 'audit-devices', 'audit-groups', 'audit-rfid-tags', 'audit-rfid', 'audit-users', 'audit-roles'],
+        'Inactivos' => ['inactive-people', 'inactive-vehicles'],
     ];
 
     public const MENU_ICONS = [
-        'dashboard' => 'M3 10.5 12 3l9 7.5M5 9v12h14V9M9 21v-7h6v7',
+        'summary' => 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
+        'people-events' => 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M3 15h3m12 0h3',
+        'vehicle-events' => 'M5 13h14l-2-5H7l-2 5Zm0 0v4h14v-4M7 17v2m10-2v2M2 10h3m14 0h3',
         'people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.5a4 4 0 0 1 0 7.75M20 21v-2a4 4 0 0 0-3-3.87',
         'vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M6 13v-2m12 2v-2',
         'inactive-people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-6 4 4m0-4-4 4',
@@ -108,6 +116,7 @@ class Workspace extends Component
         'integrations' => 'M8 7H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3m8-12h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3M8 12h8m-5-3 3 3-3 3',
         'interfaceh' => 'M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5',
         'audit' => 'M8 4h11v17H5V7h3m0-3v6m-3-3h6m-1 6h6m-6 4h6',
+        'logs-hikcentral' => 'M4 5h16v14H4zM8 9h8m-8 3h8m-8 3h5',
         'users' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6 1 2 2 4-4',
         'backups' => 'M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4',
         'smtp' => 'M3 6h18v12H3zm0 1 9 6 9-6',
@@ -115,7 +124,7 @@ class Workspace extends Component
     ];
 
     #[Locked]
-    public string $section = 'dashboard';
+    public string $section = 'vehicle-events';
 
     #[Locked]
     public array $appliedFilters = [];
@@ -181,6 +190,11 @@ class Workspace extends Component
 
     public string $direction = 'unknown';
 
+    public string $companyId = '';
+
+    /** Company chosen per pending HikCentral device when more than one company exists. */
+    public array $pendingCompany = [];
+
     public bool $readEnabled = false;
 
     public bool $writeEnabled = false;
@@ -238,6 +252,8 @@ class Workspace extends Component
 
     public string $hikcentralInactiveGroup = '';
 
+    public string $hikcentralVehicleGroup = '';
+
     #[Locked]
     public bool $hikcentralKeySet = false;
 
@@ -246,7 +262,7 @@ class Workspace extends Component
 
     public string $timezone = 'UTC';
 
-    public function mount(string $section = 'dashboard'): void
+    public function mount(string $section = 'vehicle-events'): void
     {
         abort_unless(isset(self::SECTIONS[$section]), 404);
         $this->section = $section;
@@ -279,6 +295,7 @@ class Workspace extends Component
             ? (string) Settings::get('hikcentral_tls_pin', '')
             : ($defaults['tls_pin'] ?? '');
         $this->hikcentralInactiveGroup = (string) Settings::get(ApplyGroupStatus::HIKCENTRAL_SETTING, '');
+        $this->hikcentralVehicleGroup = (string) Settings::get(ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING, '');
         $this->hikcentralKey = '';
         $this->hikcentralSecret = '';
         $this->hikcentralKeySet = (bool) ($saved ? Settings::get('hikcentral_key') : $defaults['key']);
@@ -445,7 +462,7 @@ class Workspace extends Component
 
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
     }
 
@@ -464,7 +481,7 @@ class Workspace extends Component
         $this->editingId = $company->id;
         $this->name = $company->name;
         $this->companyShortName = $company->short_name;
-        $this->location = $company->location;
+        $this->location = $company->location ?? '';
         $this->showCompanyModal = true;
     }
 
@@ -483,21 +500,22 @@ class Workspace extends Component
         $values = $this->validate([
             'name' => 'required|string|max:255',
             'companyShortName' => 'required|string|max:255',
-            'location' => 'required|string|max:'.GoogleMapsLocation::MAX_URL_LENGTH,
+            'location' => 'nullable|string|max:'.GoogleMapsLocation::MAX_URL_LENGTH,
         ], attributes: ['companyShortName' => 'nombre corto', 'location' => 'ubicación']);
 
-        if (GoogleMapsLocation::url($values['location']) === null) {
+        $location = $values['location'] ?? '';
+        if ($location !== '' && GoogleMapsLocation::url($location) === null) {
             $this->addError('location', 'Ingrese una dirección, coordenadas válidas o un enlace HTTPS de Google Maps. Si el enlace es demasiado largo, use Compartir → Copiar enlace.');
 
             return;
         }
 
-        DB::transaction(function () use ($values): void {
+        DB::transaction(function () use ($values, $location): void {
             $company = $this->editingId === null ? new Company : Company::lockForUpdate()->findOrFail($this->editingId);
             $company->fill([
                 'name' => $values['name'],
                 'short_name' => $values['companyShortName'],
-                'location' => $values['location'],
+                'location' => $location === '' ? null : $location,
             ])->save();
         });
 
@@ -691,12 +709,12 @@ class Workspace extends Component
         Gate::authorize('rfid.manage');
         $this->validate([
             'number' => ['required', 'regex:/^[0-9]{1,32}$/', Rule::exists('rfid_tags', 'number')],
-            'personId' => 'required|integer|exists:people,id',
+            'personId' => 'nullable|integer|exists:people,id',
             'vehicleId' => 'nullable|integer|exists:vehicles,id',
             'deviceIds' => 'array',
             'deviceIds.*' => 'integer|distinct|exists:devices,id',
         ]);
-        $service->assign($this->number, (int) $this->personId, $this->vehicleId ? (int) $this->vehicleId : null, $this->deviceIds, auth()->user());
+        $service->assign($this->number, $this->personId ? (int) $this->personId : null, $this->vehicleId ? (int) $this->vehicleId : null, $this->deviceIds, auth()->user());
         $this->closeAssignmentModal();
         $this->notify('RFID asignado localmente. Verifique la confirmación de cada dispositivo.');
     }
@@ -720,6 +738,7 @@ class Workspace extends Component
         $this->username = $device->username ?? '';
         $this->location = $device->location ?? '';
         $this->direction = $device->direction;
+        $this->companyId = (string) ($device->company_id ?? '');
         $this->readEnabled = $device->read_enabled;
         $this->writeEnabled = $device->write_enabled;
     }
@@ -744,13 +763,20 @@ class Workspace extends Component
     public function addHikcentralDevice(int $id): void
     {
         Gate::authorize('devices.manage');
-        $device = DB::transaction(function () use ($id): ?Device {
+        $companyId = $this->companyForNewDevice($this->pendingCompany[$id] ?? null);
+        if ($companyId === false) {
+            $this->addError('device', 'Seleccione la empresa a la que pertenece el dispositivo antes de agregarlo.');
+
+            return;
+        }
+        $device = DB::transaction(function () use ($id, $companyId): ?Device {
             $entry = HikCentralDevice::lockForUpdate()->findOrFail($id);
             if ($entry->device_id !== null || $entry->removed_at !== null) {
                 return null;
             }
             $device = Device::create([
                 'source' => 'hikcentral',
+                'company_id' => $companyId,
                 'external_id' => ctype_digit($entry->index_code) ? (int) $entry->index_code : null,
                 'name' => $entry->name,
                 'model' => ImportInterfaceHDevice::modelFromSerial($entry->code) ?? ($entry->treaty_type ?? 'Sin modelo'),
@@ -772,8 +798,55 @@ class Workspace extends Component
 
             return;
         }
+        unset($this->pendingCompany[$id]);
         $this->editDevice($device->id);
         $this->notify('Dispositivo agregado. Complete la URL ISAPI, credenciales y ubicación antes de habilitar lectura o escritura.');
+    }
+
+    /**
+     * Resolves the company for a new device: the only company when there is one, the chosen one when there are several
+     * (false if none was chosen), or null when no companies exist.
+     */
+    private function companyForNewDevice(int|string|null $chosen): int|null|false
+    {
+        $companies = Company::query()->limit(2)->count();
+        if ($companies === 0) {
+            return null;
+        }
+        if ($companies === 1) {
+            return Company::query()->value('id');
+        }
+        $chosen = ctype_digit((string) $chosen) ? (int) $chosen : 0;
+
+        return $chosen > 0 && Company::whereKey($chosen)->exists() ? $chosen : false;
+    }
+
+    /**
+     * Removes a device that never recorded evidence. Its HikCentral catalog entry becomes pending again.
+     */
+    public function deleteDevice(int $id): void
+    {
+        Gate::authorize('devices.manage');
+        $deleted = DB::transaction(function () use ($id): bool {
+            $device = Device::lockForUpdate()->findOrFail($id);
+            if (Movement::where('device_id', $device->id)->exists() || Provisioning::where('device_id', $device->id)->exists()) {
+                return false;
+            }
+            HikCentralDevice::where('device_id', $device->id)->update(['device_id' => null]);
+            $device->delete();
+
+            return true;
+        });
+        if (! $deleted) {
+            $this->addError('device', 'No se puede eliminar un dispositivo con movimientos o envíos de RFID registrados. Deshabilite su lectura y escritura en su lugar.');
+
+            return;
+        }
+        if ($this->editingId === $id) {
+            $this->resetForm();
+        }
+        $this->resetPage();
+        $this->notify('Dispositivo eliminado. Si sigue en HikCentral, vuelve a aparecer en «Disponibles en HikCentral».');
     }
 
     public function saveDevice(): void
@@ -787,7 +860,8 @@ class Workspace extends Component
             'password' => ($this->editingId ? 'nullable' : 'required').'|string|max:255',
             'location' => 'required|string|max:255',
             'direction' => ['required', Rule::in(['entry', 'exit', 'unknown'])],
-        ]);
+            'companyId' => [Rule::requiredIf(fn () => Company::query()->limit(2)->count() >= 2), 'nullable', 'integer', 'exists:companies,id'],
+        ], attributes: ['companyId' => 'empresa']);
         $parts = parse_url($this->baseUrl);
         if (isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
             || ! in_array($parts['path'] ?? '', ['', '/'], true)) {
@@ -805,6 +879,7 @@ class Workspace extends Component
             $values = [
                 'name' => $this->name, 'model' => $this->model, 'base_url' => $this->baseUrl,
                 'username' => $this->username, 'location' => $this->location, 'direction' => $this->direction,
+                'company_id' => $this->companyId !== '' ? (int) $this->companyId : Company::onlyOne()?->id,
                 'read_enabled' => $this->readEnabled, 'write_enabled' => $this->writeEnabled,
             ];
             if ($this->password !== '') {
@@ -890,8 +965,9 @@ class Workspace extends Component
         Gate::authorize('integrations.manage');
         Gate::authorize('settings.manage');
         $this->validate([
-            'hikcentralInactiveGroup' => ['nullable', 'string', Rule::exists('groups', 'hikcentral_index_code')],
-        ], attributes: ['hikcentralInactiveGroup' => 'grupo de bajas']);
+            'hikcentralInactiveGroup' => ['nullable', 'string', Rule::exists('groups', 'hikcentral_index_code'), Rule::notIn([$this->hikcentralVehicleGroup])],
+        ], ['hikcentralInactiveGroup.not_in' => 'El grupo de bajas no puede ser el mismo que el grupo de vehículos.'],
+            ['hikcentralInactiveGroup' => 'grupo de bajas']);
         $code = $this->hikcentralInactiveGroup;
         $deactivated = DB::transaction(function () use ($code, $status): int {
             Settings::put([ApplyGroupStatus::HIKCENTRAL_SETTING => $code !== '' ? $code : null]);
@@ -908,6 +984,32 @@ class Workspace extends Component
         $this->notify($code === ''
             ? 'Grupo de bajas deshabilitado.'
             : "Grupo de bajas guardado. Personas dadas de baja: $deactivated.");
+    }
+
+    public function saveHikcentralVehicleGroup(ApplyGroupStatus $status): void
+    {
+        Gate::authorize('integrations.manage');
+        Gate::authorize('settings.manage');
+        $this->validate([
+            'hikcentralVehicleGroup' => ['nullable', 'string', Rule::exists('groups', 'hikcentral_index_code'), Rule::notIn([$this->hikcentralInactiveGroup])],
+        ], ['hikcentralVehicleGroup.not_in' => 'El grupo de vehículos no puede ser el mismo que el grupo de bajas.'],
+            ['hikcentralVehicleGroup' => 'grupo de vehículos']);
+        $code = $this->hikcentralVehicleGroup;
+        $deactivated = DB::transaction(function () use ($code, $status): int {
+            Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => $code !== '' ? $code : null]);
+            $group = $status->hikcentralVehicleGroup();
+            $deactivated = $group ? $status->applyToGroup($group) : 0;
+            Audit::record('settings.hikcentral.vehicle_group.updated', $group, [
+                'group' => $group?->name,
+                'hikcentral_index_code' => $group?->hikcentral_index_code,
+                'deactivated' => $deactivated,
+            ]);
+
+            return $deactivated;
+        });
+        $this->notify($code === ''
+            ? 'Grupo de vehículos deshabilitado.'
+            : "Grupo de vehículos guardado. Registros retirados de Personal: $deactivated. Sus tarjetas se registrarán como tags de vehículo en la próxima sincronización de Tarjetas.");
     }
 
     public function syncHikcentralNow(): void
@@ -1045,7 +1147,7 @@ class Workspace extends Component
                 $metrics = match ($resource) {
                     'people' => ['count' => 'Personas procesadas'],
                     'groups' => ['groups' => 'Grupos procesados', 'linked' => 'Personas vinculadas', 'deactivated' => 'Bajas aplicadas'],
-                    'cards' => ['assigned' => 'Tarjetas asignadas', 'skipped' => 'Omitidas'],
+                    'cards' => ['assigned' => 'Tarjetas asignadas', 'skipped' => 'Omitidas', 'vehicle_tags' => 'Tags de vehículo nuevos', 'vehicle_assigned' => 'Asignados a vehículos'],
                     'photos' => ['photos' => 'Fotos guardadas'],
                     'devices' => ['devices' => 'Dispositivos en HikCentral', 'new' => 'Nuevos', 'pending' => 'Pendientes de agregar'],
                     'events' => ['events' => 'Eventos nuevos', 'doors' => 'Puertas consultadas', 'rejected' => 'Tipos rechazados por HikCentral'],
@@ -1072,9 +1174,10 @@ class Workspace extends Component
                     'id' => $attempt->id,
                     'date' => Settings::local($attempt->created_at),
                     'resource' => HikCentralSync::RESOURCES[$resource] ?? 'No identificado',
-                    'execution' => match ($attempt->getProperty('manual')) {
-                        true => 'Manual',
-                        false => 'Automática',
+                    'execution' => match (true) {
+                        is_int($days = $attempt->getProperty('catch_up_days')) => $days >= 7 ? 'Respaldo semanal' : 'Respaldo diario',
+                        $attempt->getProperty('manual') === true => 'Manual',
+                        $attempt->getProperty('manual') === false => 'Automática',
                         default => 'No registrada',
                     },
                     'state' => $failed ? 'Fallido' : 'Completado',
@@ -1088,16 +1191,18 @@ class Workspace extends Component
         Gate::authorize(self::SECTIONS[$this->section][1]);
         $isAudit = AuditLog::includes($this->section);
         $rows = match ($this->section) {
-            'people', 'inactive-people' => Person::with('group')->where('active', $this->section === 'people')->where(fn ($q) => $q->where('name', 'like', '%'.$this->search.'%')->orWhere('employee_number', 'like', '%'.$this->search.'%'))->orderBy('name')->paginate(20),
+            'people', 'inactive-people' => Person::with('group')->where('active', $this->section === 'people')
+                ->when(($vehicleGroups = app(ApplyGroupStatus::class)->vehicleGroupIds()) !== [], fn ($q) => $q->where(fn ($q) => $q->whereNull('group_id')->orWhereNotIn('group_id', $vehicleGroups)))
+                ->where(fn ($q) => $q->where('name', 'like', '%'.$this->search.'%')->orWhere('employee_number', 'like', '%'.$this->search.'%'))->orderBy('name')->paginate(20),
             'vehicles', 'inactive-vehicles' => Vehicle::where('active', $this->section === 'vehicles')->where('plate', 'like', '%'.$this->search.'%')->orderBy('plate')->paginate(20),
             'companies' => Company::query()->when($this->search !== '', fn ($query) => $query->whereAny(['name', 'short_name', 'location'], 'like', '%'.$this->search.'%'))
                 ->orderBy('name')->orderBy('id')->paginate(20),
-            'devices' => Device::withCount('readers')->orderBy('name')->paginate(20),
+            'devices' => Device::with('company')->withCount('readers')->orderBy('name')->paginate(20),
             'groups' => Group::with('parent')->withCount('people')->where('name', 'like', '%'.$this->search.'%')->orderBy('name')->orderBy('id')->paginate(20),
             'rfid' => RfidAssignment::with(['person', 'vehicle', 'tag'])->latest('id')->paginate(20),
             'rfid-tags' => RfidTag::where('number', 'like', '%'.$this->search.'%')->latest('id')->paginate(20),
             'users' => User::with('roles')->orderBy('name')->paginate(20),
-            'movements', 'dashboard' => MovementQuery::build($this->appliedFilters)->paginate(25),
+            'movements' => MovementQuery::build($this->appliedFilters)->paginate(25),
             default => $isAudit ? AuditLog::query($this->section)->paginate(30) : null,
         };
 
@@ -1114,22 +1219,53 @@ class Workspace extends Component
                 ? DeviceReader::with('device')->join('devices', 'devices.id', '=', 'device_readers.device_id')
                     ->orderBy('devices.name')->orderBy('device_readers.door_name')->orderBy('device_readers.external_id')->select('device_readers.*')->get()
                 : collect(),
-            'tagMovements' => $this->section === 'dashboard'
-                ? Movement::with(['vehicle', 'person', 'device', 'reader'])->whereNotNull('card_number')->latest('occurred_at')->latest('id')->limit(20)->get()
+            'summary' => $this->section === 'summary' ? $this->summary() : null,
+            'companies' => $this->section === 'devices' ? Company::orderBy('name')->get(['id', 'name', 'short_name']) : collect(),
+            'recentEvents' => in_array($this->section, ['people-events', 'vehicle-events'])
+                ? Movement::with(['vehicle', 'person', 'device', 'reader'])->whereNotNull($this->section === 'people-events' ? 'person_id' : 'vehicle_id')
+                    ->latest('occurred_at')->latest('id')->limit(20)->get()
                 : collect(),
             'hikcentralSyncStatus' => $this->section === 'integrations' ? HikCentralSync::all()->keyBy('resource') : collect(),
-            'hikcentralSyncHistory' => $this->section === 'integrations' ? $this->hikcentralSyncHistory() : collect(),
+            'hikcentralSyncHistory' => $this->section === 'logs-hikcentral' ? $this->hikcentralSyncHistory() : collect(),
             'rfidTags' => $this->section === 'rfid' ? RfidTag::orderBy('number')->get() : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),
-            'people' => in_array($this->section, ['rfid', 'movements', 'dashboard']) ? Person::orderBy('name')->get() : collect(),
-            'vehicles' => in_array($this->section, ['rfid', 'movements', 'dashboard']) ? Vehicle::orderBy('plate')->get() : collect(),
-            'devices' => in_array($this->section, ['rfid', 'movements', 'dashboard']) ? Device::orderBy('name')->get() : collect(),
+            'people' => in_array($this->section, ['rfid', 'movements']) ? Person::orderBy('name')->get() : collect(),
+            'vehicles' => in_array($this->section, ['rfid', 'movements']) ? Vehicle::orderBy('plate')->get() : collect(),
+            'devices' => in_array($this->section, ['rfid', 'movements']) ? Device::orderBy('name')->get() : collect(),
             'provisionings' => $this->section === 'rfid' ? Provisioning::with(['device', 'assignment.tag'])->latest('id')->limit(100)->get() : collect(),
             'roles' => $this->section === 'users' ? Role::with('permissions')->get() : collect(),
             'timezones' => $this->section === 'timezone' ? timezone_identifiers_list() : [],
             'backups' => $this->section === 'backups' ? collect(Storage::disk('backups')->allFiles(config('backup.backup.name')))->filter(fn ($file) => str_ends_with($file, '.zip'))->sortDesc() : collect(),
         ]);
+    }
+
+    /**
+     * Quick view for the configured day: active catalog sizes and today's events, broken down by the company of each device.
+     */
+    private function summary(): array
+    {
+        $start = CarbonImmutable::now(Settings::timezone())->startOfDay();
+        $today = Movement::where('occurred_at', '>=', $start->utc())->where('occurred_at', '<', $start->addDay()->utc());
+        $events = [];
+        foreach ((clone $today)->join('devices', 'devices.id', '=', 'movements.device_id')
+            ->selectRaw('devices.company_id as company_id, count(*) as total')->groupBy('devices.company_id')->get() as $row) {
+            $events[$row->company_id ?? 0] = (int) $row->total;
+        }
+        $companies = Company::withCount('devices')->orderBy('name')->get()
+            ->map(fn (Company $company) => ['name' => $company->name, 'short_name' => $company->short_name, 'devices' => $company->devices_count, 'events' => $events[$company->id] ?? 0])
+            ->all();
+        if (($unassigned = Device::whereNull('company_id')->count()) > 0 || isset($events[0])) {
+            $companies[] = ['name' => 'Sin empresa', 'short_name' => '—', 'devices' => $unassigned, 'events' => $events[0] ?? 0];
+        }
+
+        return [
+            'date' => $start->format('Y-m-d'),
+            'active_people' => Person::where('active', true)->count(),
+            'active_vehicles' => Vehicle::where('active', true)->count(),
+            'events_today' => (clone $today)->count(),
+            'companies' => $companies,
+        ];
     }
 
     public static function menuGroupsFor(User $user): array

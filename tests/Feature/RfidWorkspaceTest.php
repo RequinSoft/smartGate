@@ -27,6 +27,8 @@ class RfidWorkspaceTest extends TestCase
     public function test_rfid_catalog_registration_is_separate_from_assignments(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
+        $this->assertSame(['summary', 'people-events', 'vehicle-events'], Workspace::menuGroupsFor($operator)['Panel']);
+        $this->assertNotContains('vehicle-events', Workspace::menuGroupsFor($operator)['Operativos']);
         $this->assertContains('rfid-tags', Workspace::menuGroupsFor($operator)['Operativos']);
         $this->assertContains('rfid', Workspace::menuGroupsFor($operator)['Operativos']);
         $component = Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'rfid-tags'])

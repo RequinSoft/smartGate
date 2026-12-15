@@ -30,7 +30,7 @@ class SettingsTest extends TestCase
     {
         $admin = User::factory()->create()->assignRole('Administrador');
 
-        $this->actingAs($admin)->get('/dashboard')->assertOk()
+        $this->actingAs($admin)->get('/vehicle-events')->assertOk()
             ->assertSeeInOrder(['Administrativos', 'Dispositivos', 'Configuración', 'Respaldos', 'Correo SMTP', 'Zona horaria', 'HikCentral', 'API interfazH']);
         $this->get('/smtp')->assertOk();
         $this->actingAs($admin)->get('/timezone')->assertOk();
@@ -41,7 +41,7 @@ class SettingsTest extends TestCase
         Settings::put(['timezone' => 'America/Mexico_City']);
         $this->travelTo(CarbonImmutable::parse('2026-12-14 22:05:09', 'UTC'));
 
-        $this->actingAs(User::factory()->create()->assignRole('Operador'))->get('/dashboard')->assertOk()
+        $this->actingAs(User::factory()->create()->assignRole('Operador'))->get('/vehicle-events')->assertOk()
             ->assertSee('data-timezone="America/Mexico_City"', false)
             ->assertSee('data-now="'.now()->getTimestampMs().'"', false)
             ->assertSeeInOrder(['Hora del servidor', '16:05:09', '2026-12-14', 'America/Mexico_City']);
@@ -163,7 +163,7 @@ class SettingsTest extends TestCase
     {
         $operator = User::factory()->create()->assignRole('Operador');
         $this->actingAs($operator)->get('/integrations')->assertForbidden();
-        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'dashboard'])
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('saveHikcentral')->assertForbidden();
 
         $importer = User::factory()->create()->givePermissionTo('integrations.manage');

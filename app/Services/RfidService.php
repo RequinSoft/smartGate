@@ -9,26 +9,52 @@ use App\Models\Provisioning;
 use App\Models\RfidAssignment;
 use App\Models\RfidTag;
 use App\Models\User;
+use App\Models\Vehicle;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class RfidService
 {
-    /** @param array{id: string, code: string}|null $expectedHikcentralIdentity */
-    public function assign(string $number, int $personId, ?int $vehicleId, array $deviceIds, User $actor, ?array $expectedHikcentralIdentity = null): RfidAssignment
+    /**
+     * A tag belongs to a person, to a personal vehicle together with its person, or to a company vehicle alone.
+     * Without a person there is no device user to attach the card to, so the assignment stays local.
+     *
+     * @param  array{id: string, code: string}|null  $expectedHikcentralIdentity
+     */
+    public function assign(string $number, ?int $personId, ?int $vehicleId, array $deviceIds, User $actor, ?array $expectedHikcentralIdentity = null): RfidAssignment
     {
         return DB::transaction(function () use ($number, $personId, $vehicleId, $deviceIds, $actor, $expectedHikcentralIdentity) {
             RfidTag::firstOrCreate(['number' => $number]);
             $tag = RfidTag::where('number', $number)->lockForUpdate()->firstOrFail();
-            $person = Person::lockForUpdate()->findOrFail($personId);
-            if (! $person->active) {
+            $vehicle = $vehicleId === null ? null : Vehicle::lockForUpdate()->findOrFail($vehicleId);
+            if ($vehicle && ! $vehicle->active) {
+                throw ValidationException::withMessages(['vehicleId' => 'El vehículo está inactivo.']);
+            }
+            if ($vehicle && ! $vehicle->isPersonal() && ! $vehicle->isCompany()) {
+                throw ValidationException::withMessages(['vehicleId' => 'Defina si el vehículo es personal o de la empresa antes de asignarle un RFID.']);
+            }
+            if ($personId === null && ! $vehicle?->isCompany()) {
+                throw ValidationException::withMessages(['personId' => 'Seleccione una persona responsable; solo los vehículos de la empresa se asignan sin persona.']);
+            }
+            if ($personId !== null && $vehicle?->isCompany()) {
+                throw ValidationException::withMessages(['personId' => 'Un vehículo de la empresa se asigna sin persona responsable.']);
+            }
+            if ($personId === null && $deviceIds !== []) {
+                throw ValidationException::withMessages(['deviceIds' => 'Sin persona responsable la asignación es solo local; los equipos requieren un usuario.']);
+            }
+            $person = $personId === null ? null : Person::lockForUpdate()->findOrFail($personId);
+            if ($person && ! $person->active) {
                 throw ValidationException::withMessages(['personId' => 'La persona está inactiva.']);
             }
             if (RfidAssignment::where('active_tag_id', $tag->id)->exists()) {
                 throw ValidationException::withMessages(['number' => 'El RFID ya tiene una asignación activa.']);
             }
+            if ($tag->for_vehicles && $vehicle === null) {
+                throw ValidationException::withMessages(['number' => 'Este RFID está reservado para vehículos; seleccione el vehículo al que pertenece.']);
+            }
             if ($expectedHikcentralIdentity !== null && (
-                $person->hikcentral_id !== $expectedHikcentralIdentity['id']
+                ! $person
+                || $person->hikcentral_id !== $expectedHikcentralIdentity['id']
                 || $person->employee_number !== $expectedHikcentralIdentity['code']
                 || $person->assignments()->where('rfid_tag_id', $tag->id)->exists()
             )) {

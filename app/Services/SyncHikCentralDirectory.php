@@ -10,7 +10,9 @@ use App\Models\HikCentralSync;
 use App\Models\Movement;
 use App\Models\Person;
 use App\Models\RfidAssignment;
+use App\Models\RfidTag;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Support\HikCentralEventTypes;
 use App\Support\Settings;
 use Carbon\CarbonImmutable;
@@ -84,8 +86,10 @@ class SyncHikCentralDirectory
                 $linked++;
             }
         }
-        if ($inactive = $this->status->hikcentralInactiveGroup()) {
-            $deactivated += $this->status->applyToGroup($inactive);
+        foreach ([$this->status->hikcentralInactiveGroup(), $this->status->hikcentralVehicleGroup()] as $deactivating) {
+            if ($deactivating) {
+                $deactivated += $this->status->applyToGroup($deactivating);
+            }
         }
 
         return ['groups' => count($groups), 'linked' => $linked, 'deactivated' => $deactivated];
@@ -93,9 +97,10 @@ class SyncHikCentralDirectory
 
     public function cards(User $actor): array
     {
-        $linked = $skipped = 0;
+        $linked = $skipped = $vehicleTags = $vehicleAssigned = 0;
         foreach ($this->linkedPeople() as [$person, $row]) {
-            if (! $person->active || $person->employee_number !== ($row['personCode'] ?? null)) {
+            $vehicleEntry = $this->status->isInVehicleGroup($person->group);
+            if ((! $vehicleEntry && ! $person->active) || $person->employee_number !== ($row['personCode'] ?? null)) {
                 $skipped++;
 
                 continue;
@@ -112,6 +117,12 @@ class SyncHikCentralDirectory
             foreach (array_unique(array_column($data['cards'] ?? [], 'cardNo')) as $number) {
                 if (! preg_match('/\A[0-9]{1,32}\z/', $number)) {
                     $skipped++;
+
+                    continue;
+                }
+                if ($vehicleEntry) {
+                    $vehicleTags += (int) $this->registerVehicleTag($number);
+                    $vehicleAssigned += (int) $this->assignVehicleTag($number, $row, $actor);
 
                     continue;
                 }
@@ -137,7 +148,49 @@ class SyncHikCentralDirectory
             }
         }
 
-        return ['assigned' => $linked, 'skipped' => $skipped];
+        return ['assigned' => $linked, 'skipped' => $skipped, 'vehicle_tags' => $vehicleTags, 'vehicle_assigned' => $vehicleAssigned];
+    }
+
+    /** Registers a card of the vehicle group as a vehicle-only tag. Returns true when the tag was created or newly marked. */
+    private function registerVehicleTag(string $number): bool
+    {
+        $tag = RfidTag::firstOrCreate(['number' => $number], ['for_vehicles' => true]);
+        if ($tag->wasRecentlyCreated) {
+            return true;
+        }
+        if ($tag->for_vehicles) {
+            return false;
+        }
+        $tag->update(['for_vehicles' => true]);
+
+        return true;
+    }
+
+    /**
+     * Links the tag to the active company vehicle whose plate matches the HikCentral person name or code.
+     * Tags already active, or previously revoked from that same vehicle, are left untouched.
+     */
+    private function assignVehicleTag(string $number, array $row, User $actor): bool
+    {
+        $candidates = array_unique(array_filter(array_map(
+            fn ($value) => is_string($value) ? mb_strtoupper(trim($value)) : null,
+            [$row['personName'] ?? null, $row['personCode'] ?? null],
+        )));
+        $vehicle = $candidates === [] ? null : Vehicle::whereIn('plate', $candidates)->where('active', true)->first();
+        if (! $vehicle || ! $vehicle->isCompany()) {
+            return false;
+        }
+        $history = RfidAssignment::whereHas('tag', fn ($query) => $query->where('number', $number));
+        if ((clone $history)->whereNull('revoked_at')->exists() || $history->where('vehicle_id', $vehicle->id)->exists()) {
+            return false;
+        }
+        try {
+            $this->rfid->assign($number, null, $vehicle->id, [], $actor);
+        } catch (ValidationException) {
+            return false;
+        }
+
+        return true;
     }
 
     public function photos(): array
@@ -239,8 +292,9 @@ class SyncHikCentralDirectory
 
     /**
      * Reads the selected event types, only for doors of devices already added to SmartGate, and records them as movements.
+     * A catch-up passes an explicit start to re-read a wider window regardless of the saved progress.
      */
-    public function events(HikCentralSync $sync): array
+    public function events(HikCentralSync $sync, ?CarbonImmutable $catchUpFrom = null): array
     {
         $types = HikCentralEventTypes::selected();
         if ($types === []) {
@@ -267,8 +321,7 @@ class SyncHikCentralDirectory
 
         // Devices upload buffered events late, so each run re-reads a short overlap; duplicates are ignored.
         $until = CarbonImmutable::now()->subMinute()->startOfSecond();
-        $from = $sync->synced_until?->subMinutes(15) ?? $until->subDay();
-        $from = $from->max($until->subDays(7));
+        $from = $catchUpFrom ?? ($sync->synced_until?->subMinutes(15) ?? $until->subDay())->max($until->subDays(7));
         $timezone = Settings::timezone();
         $people = [];
         $new = 0;

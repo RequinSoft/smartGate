@@ -51,6 +51,9 @@ class IsapiClient
         if (! $device->write_enabled) {
             throw new RuntimeException('Escritura ISAPI no validada/habilitada para este dispositivo.');
         }
+        if (! $assignment->person) {
+            throw new RuntimeException('La asignación no tiene persona responsable; los equipos solo aceptan tarjetas ligadas a un usuario.');
+        }
         $card = $this->request($device)->post($device->base_url.config('hikvision.card_search_path'), [
             'CardInfoSearchCond' => [
                 'searchID' => (string) Str::uuid(), 'searchResultPosition' => 0, 'maxResults' => 1,

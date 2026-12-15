@@ -45,14 +45,14 @@ class InactiveRecordsTest extends TestCase
         Vehicle::create(['plate' => 'ON-001', 'description' => 'Activo', 'active' => true]);
         Vehicle::create(['plate' => 'OFF-001', 'description' => 'Inactivo', 'active' => false]);
 
-        $this->actingAs($operator)->get('/dashboard')->assertOk()
-            ->assertSee('<span>Personal activo</span><strong>1</strong>', false)
+        $this->actingAs($operator)->get('/summary')->assertOk()
+            ->assertSee('<span>Personas activas</span><strong>1</strong>', false)
             ->assertSee('<span>Vehículos activos</span><strong>1</strong>', false);
 
         Person::where('active', true)->update(['active' => false]);
         Vehicle::where('active', true)->update(['active' => false]);
-        $this->get('/dashboard')->assertOk()
-            ->assertSee('<span>Personal activo</span><strong>0</strong>', false)
+        $this->get('/summary')->assertOk()
+            ->assertSee('<span>Personas activas</span><strong>0</strong>', false)
             ->assertSee('<span>Vehículos activos</span><strong>0</strong>', false);
     }
 

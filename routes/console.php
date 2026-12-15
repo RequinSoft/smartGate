@@ -42,5 +42,8 @@ Schedule::call(function () {
 })->name('smartgate-poll')->everyMinute()->withoutOverlapping();
 Schedule::job(new RunBackup)->dailyAt('02:00');
 Schedule::call(SyncHikCentral::dispatchDue(...))->name('smartgate-hikcentral-sync')->everyMinute()->withoutOverlapping();
+// Safety nets for events uploaded late: yesterday and today at the end of each day, the whole week on Saturday night.
+Schedule::call(fn () => SyncHikCentral::dispatchEventsCatchUp(1))->name('smartgate-hikcentral-events-daily')->dailyAt('23:59');
+Schedule::call(fn () => SyncHikCentral::dispatchEventsCatchUp(7))->name('smartgate-hikcentral-events-weekly')->saturdays()->at('23:59');
 Schedule::command('backup:clean')->dailyAt('03:00')->withoutOverlapping();
 Schedule::command('backup:monitor')->dailyAt('04:00')->withoutOverlapping();

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\Audit;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Company extends AuditedModel
 {
@@ -15,5 +16,20 @@ class Company extends AuditedModel
         static::deleted(fn (Company $company) => Audit::record('deleted', $company, [
             'before' => $company->attributesToArray(),
         ]));
+    }
+
+    public function devices(): HasMany
+    {
+        return $this->hasMany(Device::class);
+    }
+
+    /**
+     * New devices are linked automatically only when there is no choice to make.
+     */
+    public static function onlyOne(): ?self
+    {
+        $companies = self::query()->limit(2)->get();
+
+        return $companies->count() === 1 ? $companies->first() : null;
     }
 }

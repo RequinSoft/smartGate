@@ -27,7 +27,7 @@ class AuthController extends Controller
         $request->session()->regenerate();
         Audit::record('auth.login', $request->user());
 
-        return redirect()->intended('/dashboard');
+        return redirect()->intended('/vehicle-events');
     }
 
     public function logout(Request $request): RedirectResponse
