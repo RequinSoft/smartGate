@@ -1254,10 +1254,6 @@ class Workspace extends Component
                 : collect(),
             'summary' => $this->section === 'summary' ? $this->summary() : null,
             'companies' => $this->section === 'devices' ? Company::orderBy('name')->get(['id', 'name', 'short_name']) : collect(),
-            'recentEvents' => in_array($this->section, ['people-events', 'vehicle-events'])
-                ? Movement::with(['vehicle', 'person', 'device', 'reader'])->whereNotNull($this->section === 'people-events' ? 'person_id' : 'vehicle_id')
-                    ->latest('occurred_at')->latest('id')->limit(20)->get()
-                : collect(),
             'hikcentralSyncStatus' => $this->section === 'integrations' ? HikCentralSync::all()->keyBy('resource') : collect(),
             'hikcentralSyncHistory' => $this->section === 'logs-hikcentral' ? $this->hikcentralSyncHistory() : collect(),
             'inactiveSummary' => $this->section === 'inactive-summary' ? $this->inactiveSummary() : [],

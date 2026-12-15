@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ProvisionRfid;
+use App\Livewire\RecentEventsTable;
 use App\Livewire\Workspace;
 use App\Models\Device;
 use App\Models\Movement;
@@ -164,7 +165,7 @@ class RfidTest extends TestCase
         app(RfidService::class)->assign('000123', $this->person->id, $vehicle->id, [], $this->actor);
         $recorder = app(RecordMovement::class);
         $entry = $recorder->record($this->device, ['serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '000123', 'cardReaderNo' => 1]);
-        $exit = $recorder->record($this->device, ['serialNo' => 2, 'time' => now()->addSeconds(2)->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '000123', 'cardReaderNo' => 2]);
+        $exit = $recorder->record($this->device, ['serialNo' => 2, 'time' => now()->addSeconds(12)->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '000123', 'cardReaderNo' => 2]);
         $this->assertSame(2, $this->device->readers()->count());
         $this->assertSame(['entry', 'entry'], [$entry->direction, $exit->direction]);
 
@@ -175,12 +176,120 @@ class RfidTest extends TestCase
 
         $this->assertSame(['entry', 'exit'], [$entry->fresh()->direction, $exit->fresh()->direction]);
         Livewire::test(Workspace::class, ['section' => 'vehicle-events'])
-            ->assertSeeInOrder(['Entradas y salidas con tag', 'XYZ-987', 'Nissan · NP300 · Blanco', '000123', 'Salida', 'Lector 2', 'XYZ-987', '000123', 'Entrada', 'Lector 1']);
+            ->assertSeeInOrder(['Entradas y salidas con tag', 'XYZ-987', 'Nissan · NP300 · Blanco', '000123', 'Salió', 'Lector 2', 'XYZ-987', '000123', 'Entró', 'Lector 1']);
         Livewire::test(Workspace::class, ['section' => 'people-events'])
-            ->assertSeeInOrder(['Entradas y salidas de personas', 'Persona Uno', '001', 'XYZ-987', '000123', 'Salida', 'Persona Uno', 'Entrada']);
+            ->assertSeeInOrder(['Entradas y salidas de personas', 'Persona Uno', '001', 'XYZ-987', '000123', 'Salió', 'Persona Uno', 'Entró']);
         $this->get('/dashboard')->assertRedirect('/vehicle-events');
         $this->assertSame('Entrada denegada', (new Movement(['direction' => 'entry', 'event_type' => '197634']))->passage());
         $this->assertSame('Salió', (new Movement(['direction' => 'exit', 'event_type' => '196893']))->passage());
+    }
+
+    public function test_dashboard_poll_updates_only_the_recent_events_table_for_each_panel(): void
+    {
+        $vehicle = Vehicle::create(['plate' => 'TAG-123', 'description' => 'Pickup', 'ownership' => 'personal']);
+        app(RfidService::class)->assign('00987', $this->person->id, $vehicle->id, [], $this->actor);
+
+        $people = Livewire::test(RecentEventsTable::class, ['showVehicles' => false])
+            ->assertSee('Aún no hay movimientos de personas.');
+        $vehicles = Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSee('Aún no hay movimientos de vehículos.');
+
+        app(RecordMovement::class)->record($this->device, [
+            'serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '00987',
+        ]);
+
+        $people->call('$refresh')->assertSeeInOrder(['Persona Uno', '00987'])->assertDontSee('page-heading');
+        $vehicles->call('$refresh')->assertSeeInOrder(['TAG-123', '00987'])->assertDontSee('Procesando solicitud');
+
+        foreach (['people-events', 'vehicle-events'] as $section) {
+            $html = $this->get(route($section))->assertOk()->getContent();
+            $this->assertMatchesRegularExpression('/<div(?=[^>]*wire:id=")(?=[^>]*class="table-wrap")(?=[^>]*wire:poll\.30s)[^>]*>/', $html);
+            $this->assertSame(1, substr_count($html, 'wire:poll.30s'));
+        }
+    }
+
+    public function test_close_reads_of_the_same_tag_show_the_first_valid_direction_and_keep_the_full_history(): void
+    {
+        $tag = '00042';
+        $vehicle = Vehicle::create(['plate' => 'AUTO-42', 'description' => 'Pickup', 'ownership' => 'personal']);
+        app(RfidService::class)->assign($tag, $this->person->id, $vehicle->id, [], $this->actor);
+        $time = now()->startOfSecond();
+        $recorder = app(RecordMovement::class);
+        $record = fn (int $id, int $seconds, int $reader) => $recorder->record($this->device, [
+            'serialNo' => $id, 'time' => $time->copy()->addSeconds($seconds)->toIso8601String(),
+            'major' => 5, 'minor' => 1, 'cardNo' => $tag, 'cardReaderNo' => $reader,
+        ]);
+        // The first event arrives last; its event time, not its database ID, determines the direction.
+        $exit = $record(3, 12, 2);
+        $exit->reader->update(['direction' => 'exit']);
+        $exit->update(['direction' => 'exit']);
+        $entry = $record(2, 2, 1);
+        $denied = $record(1, 1, 2);
+        $denied->update(['event_type' => '197635']);
+        $unassigned = $record(4, -86400, 1);
+        $separatePassage = $record(5, 30, 1);
+
+        foreach ([false, true] as $showVehicles) {
+            $panel = Livewire::test(RecentEventsTable::class, ['showVehicles' => $showVehicles])
+                ->assertSee('Entró')->assertDontSee('Salió')->assertDontSee('denegada')
+                ->assertSeeHtml('wire:key="recent-event-'.$entry->id.'"')
+                ->assertDontSeeHtml('wire:key="recent-event-'.$exit->id.'"')
+                ->assertSee('Ver lecturas')
+                ->call('showReadings', $entry->id)
+                ->assertSee('Lecturas de este paso · tag '.$tag)
+                ->assertSee('Tarjeta sin permisos')
+                ->assertSeeHtml('wire:key="tag-reading-'.$entry->id.'"')
+                ->assertSeeHtml('wire:key="tag-reading-'.$exit->id.'"')
+                ->assertSeeHtml('wire:key="tag-reading-'.$denied->id.'"')
+                ->assertDontSeeHtml('wire:key="tag-reading-'.$separatePassage->id.'"')
+                ->assertDontSeeHtml('wire:key="tag-reading-'.$unassigned->id.'"');
+
+            $panel->call('closeReadings')->assertDontSee('Lecturas de este paso · tag '.$tag);
+        }
+        $this->assertDatabaseCount('movements', 5);
+    }
+
+    public function test_simultaneous_opposite_reads_do_not_invent_a_direction_or_merge_other_doors(): void
+    {
+        app(RfidService::class)->assign('77', $this->person->id, null, [], $this->actor);
+        $time = now()->addSecond()->toIso8601String();
+        $recorder = app(RecordMovement::class);
+        $record = fn (int $id) => $recorder->record($this->device, [
+            'serialNo' => $id, 'time' => $time, 'major' => 5, 'minor' => 1, 'cardNo' => '77', 'cardReaderNo' => $id,
+        ]);
+        $entry = $record(1);
+        $entry->reader->update(['door_index_code' => 'porton-1']);
+        $exit = $record(2);
+        $exit->reader->update(['door_index_code' => 'porton-1', 'direction' => 'exit']);
+        $exit->update(['direction' => 'exit']);
+        $otherDoor = $record(3);
+        $otherDoor->reader->update(['door_index_code' => 'porton-2']);
+
+        Livewire::test(RecentEventsTable::class, ['showVehicles' => false])
+            ->assertSee('Sentido no determinado')->assertDontSee('Salió')->assertSee('Entró')
+            ->assertSeeHtml('wire:key="recent-event-'.$otherDoor->id.'"')
+            ->assertDontSeeHtml('wire:key="recent-event-'.$exit->id.'"');
+    }
+
+    public function test_long_read_burst_keeps_its_first_event_and_history_only_shows_that_burst(): void
+    {
+        app(RfidService::class)->assign('00900', $this->person->id, null, [], $this->actor);
+        $recorder = app(RecordMovement::class);
+        $entry = $recorder->record($this->device, [
+            'serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '00900',
+        ]);
+        $reading = $entry->getAttributes();
+        unset($reading['id']);
+        $reading['occurred_at'] = $entry->occurred_at->addSeconds(3)->toDateTimeString();
+        $reading['direction'] = 'exit';
+        Movement::query()->insert(array_map(fn (int $index) => array_replace($reading, ['external_id' => 'duplicate-'.$index]), range(1, 100)));
+        $lastReadingId = Movement::where('external_id', 'duplicate-100')->value('id');
+
+        Livewire::test(RecentEventsTable::class, ['showVehicles' => false])
+            ->assertSee('Entró')->assertDontSee('Salió')
+            ->call('showReadings', $entry->id)
+            ->assertSeeHtml('wire:key="tag-reading-'.$entry->id.'"')
+            ->assertSeeHtml('wire:key="tag-reading-'.$lastReadingId.'"');
     }
 
     public function test_unknown_card_does_not_fall_back_to_current_employee(): void
