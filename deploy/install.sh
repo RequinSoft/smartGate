@@ -129,6 +129,7 @@ cd "$DIR"
 # Code is owned by its deploying user; only storage/ and bootstrap/cache/ belong to the web user.
 CODE_OWNER="$(stat -c %U "$DIR")"
 id "$WEB_USER" >/dev/null 2>&1 || die "No existe el usuario $WEB_USER."
+WEB_GROUP="$(id -gn "$WEB_USER")"
 
 as_owner() {
     if [[ "$CODE_OWNER" == root ]]; then
@@ -190,14 +191,35 @@ foreach ([$app->getCachedConfigPath(), $app->getCachedPackagesPath(), $app->getC
 PHP
 }
 
+prepare_bootstrap_cache() {
+    local cache="$DIR/bootstrap/cache"
+    [[ ! -L "$DIR/bootstrap" && ! -L "$cache" ]] || die "bootstrap/cache debe estar dentro de la instalación, sin enlaces simbólicos."
+    step "Preparando permisos de bootstrap/cache"
+    install -d -o "$WEB_USER" -g "$WEB_GROUP" -m 2770 "$cache"
+    find "$cache" -maxdepth 1 -type f -name '*.php' -exec chown "$WEB_USER:$WEB_GROUP" {} + -exec chmod 660 {} +
+    if [[ "$CODE_OWNER" != root && "$CODE_OWNER" != "$WEB_USER" ]] && command -v setfacl >/dev/null; then
+        setfacl -m "u:$CODE_OWNER:rwx,d:u:$CODE_OWNER:rwx" "$cache"
+        find "$cache" -maxdepth 1 -type f -name '*.php' -exec setfacl -m "u:$CODE_OWNER:rw" {} +
+    fi
+    runuser -u "$WEB_USER" -- test -w "$cache" && runuser -u "$WEB_USER" -- test -x "$cache" ||
+        die "$WEB_USER no puede escribir en bootstrap/cache. Revise también los permisos de sus directorios superiores."
+}
+
+install_php_dependencies() {
+    step "Instalando dependencias de PHP"
+    # Composer escribe vendor como dueño del código; Artisan genera las cachés como usuario web.
+    as_owner composer install --no-dev --optimize-autoloader --no-interaction --no-progress --no-scripts
+    clear_bootstrap_manifests
+    clear_artisan_caches
+    artisan package:discover
+}
+
 if [[ $UPDATE -eq 1 ]]; then
     command -v flock >/dev/null || die "Falta flock (paquete util-linux)."
     exec 9<"$DIR"
     flock -n 9 || die "Ya hay una actualización en curso en $DIR."
     runuser -u "$WEB_USER" -- test -r .env || die "$WEB_USER no puede leer el .env existente."
-    for path in storage/framework bootstrap/cache; do
-        runuser -u "$WEB_USER" -- test -w "$path" || die "$WEB_USER no puede escribir en $path."
-    done
+    runuser -u "$WEB_USER" -- test -w storage/framework || die "$WEB_USER no puede escribir en storage/framework."
     [[ -r vendor/autoload.php ]] || die "No existe vendor/autoload.php de la instalación anterior. Conserve vendor al desplegar el código."
 
     processes=("$NAME-scheduler" "$NAME-worker")
@@ -221,6 +243,7 @@ if [[ $UPDATE -eq 1 ]]; then
         done
     fi
 
+    prepare_bootstrap_cache
     step "Activando mantenimiento"
     clear_bootstrap_manifests
     artisan down
@@ -239,12 +262,7 @@ if [[ $UPDATE -eq 1 ]]; then
         done
     fi
 
-    step "Instalando dependencias de PHP"
-    # Composer escribe vendor como dueño del código; Artisan genera las cachés como usuario web.
-    as_owner composer install --no-dev --optimize-autoloader --no-interaction --no-progress --no-scripts
-    clear_bootstrap_manifests
-    clear_artisan_caches
-    artisan package:discover
+    install_php_dependencies
     build_assets
 
     step "Aplicando migraciones pendientes"
@@ -322,7 +340,7 @@ if [[ -z "$(env_get BACKUP_ARCHIVE_PASSWORD)" ]]; then
     warn "Se generó BACKUP_ARCHIVE_PASSWORD en $ENV_FILE. Guárdela en un lugar seguro: sin ella no podrá abrir los respaldos."
 fi
 [[ -n "$(env_get APP_KEY)" ]] || env_set APP_KEY "base64:$(openssl rand -base64 32)"
-chown "$CODE_OWNER:$WEB_USER" "$ENV_FILE"
+chown "$CODE_OWNER:$WEB_GROUP" "$ENV_FILE"
 chmod 640 "$ENV_FILE"
 
 # --- Base de datos ---------------------------------------------------------
@@ -342,27 +360,23 @@ if [[ $CREATE_DB -eq 1 ]]; then
     } | mysql --protocol=socket -uroot
 fi
 
-# --- Dependencias y compilación --------------------------------------------
-step "Instalando dependencias de PHP"
-as_owner composer install --no-dev --optimize-autoloader --no-interaction --no-progress --working-dir="$DIR"
-
-build_assets
-
 # --- Permisos --------------------------------------------------------------
-step "Ajustando permisos de storage/ y bootstrap/cache/"
-for path in storage bootstrap/cache; do
-    chown -R "$WEB_USER:$WEB_USER" "$DIR/$path"
-    find "$DIR/$path" -type d -exec chmod 2775 {} +
-    find "$DIR/$path" -type f -exec chmod 664 {} +
-done
+step "Ajustando permisos de storage/"
+chown -R "$WEB_USER:$WEB_GROUP" "$DIR/storage"
+find "$DIR/storage" -type d -exec chmod 2775 {} +
+find "$DIR/storage" -type f -exec chmod 664 {} +
 # The code owner may run Artisan by hand; give it access too without world permissions.
 if [[ "$CODE_OWNER" != root ]] && command -v setfacl >/dev/null; then
-    setfacl -R -m "u:$CODE_OWNER:rwX" -m "d:u:$CODE_OWNER:rwX" -m "d:u:$WEB_USER:rwX" "$DIR/storage" "$DIR/bootstrap/cache"
+    setfacl -R -m "u:$CODE_OWNER:rwX" -m "d:u:$CODE_OWNER:rwX" -m "d:u:$WEB_USER:rwX" "$DIR/storage"
 fi
+prepare_bootstrap_cache
+
+# --- Dependencias y compilación --------------------------------------------
+install_php_dependencies
+build_assets
 
 # --- Aplicación ------------------------------------------------------------
 step "Preparando la aplicación"
-clear_artisan_caches
 artisan migrate --force --seed
 artisan optimize
 

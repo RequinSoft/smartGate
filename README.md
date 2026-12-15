@@ -48,6 +48,17 @@ Opciones principales: `--dir`, `--repo`, `--branch`, `--web-user`, `--db-host/--
 
 El actualizador conserva `.env`, incluidos `APP_KEY`, la conexión de base de datos y la URL. No reconfigura Apache ni Supervisor, no vuelve a crear usuarios ni sincroniza permisos existentes. Aplica solo las migraciones pendientes, reconstruye las cachés, verifica el arranque por consola y vuelve a habilitar el sitio. Si falla después de activar el mantenimiento, lo deja activo: corrija el error antes de reintentar o restaurar el respaldo. No use `migrate:fresh` en producción. Después de actualizar, compruebe `/login` y el panel desde el navegador.
 
+Si Laravel informa que `bootstrap/cache` no existe o no es escribible, el instalador y el actualizador preparan ese directorio antes de ejecutar Artisan. Para reparar solo la caché de una instalación existente, ejecute desde la raíz de SmartGate (sustituya `www-data` por el usuario y el grupo con los que corre PHP en su servidor):
+
+```bash
+sudo install -d -o www-data -g www-data -m 2770 bootstrap/cache
+sudo find bootstrap/cache -maxdepth 1 -type f -name '*.php' \
+    -exec chown www-data:www-data {} + -exec chmod 660 {} +
+sudo -u www-data php artisan package:discover
+```
+
+No ejecute Artisan como `root` ni dé permisos `777` al proyecto.
+
 ### Instalación manual
 
 ```bash
