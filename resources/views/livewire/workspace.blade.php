@@ -232,15 +232,16 @@
         <div class="alert">ISAPI requiere validación por modelo y firmware. No active lectura/escritura hasta probar en un equipo de ensayo. El DS-K2801 puede requerir otro protocolo o SDK; su compatibilidad no está confirmada.</div>
         <section class="card">
             <h2>{{ $editingId ? 'Editar dispositivo' : 'Registrar dispositivo' }}</h2>
+            @if($editingId)<p class="muted">Para cambiar únicamente la empresa, selecciónala y guarda sin volver a capturar la conexión ISAPI.</p>@endif
             <form wire:submit="saveDevice">
                 <div class="form-grid">
                     <x-input label="Nombre del equipo" wire:model="name" required />
                     <x-input label="Modelo y firmware" wire:model="model" list="device-models" required />
                     <datalist id="device-models"><option>DS-K1T671TM-3XF</option><option>DS-K1T342MFWX-E1</option><option>DS-K1T341CMFW</option><option>DS-K280120220621V</option></datalist>
-                    <x-input label="URL base (https://host:puerto)" wire:model="baseUrl" type="url" required />
-                    <x-input label="Usuario del equipo" wire:model="username" autocomplete="off" required />
+                    <x-input label="URL base (https://host:puerto)" wire:model="baseUrl" type="url" :required="!$editingId" />
+                    <x-input label="Usuario del equipo" wire:model="username" autocomplete="off" :required="!$editingId" />
                     <x-input :label="$editingId ? 'Contraseña (vacía = sin cambios)' : 'Contraseña'" wire:model="password" type="password" autocomplete="new-password" />
-                    <x-input label="Ubicación / punto de acceso" wire:model="location" required />
+                    <x-input label="Ubicación / punto de acceso" wire:model="location" :required="!$editingId" />
                     <x-select label="Sentido del punto de lectura" wire:model="direction"><option value="unknown">No determinado</option><option value="entry">Entrada</option><option value="exit">Salida</option></x-select>
                     @if($companies->isNotEmpty())
                         <x-select label="Empresa" wire:model="companyId" :required="$companies->count() >= 2">

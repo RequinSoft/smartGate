@@ -297,6 +297,28 @@ class AccessTest extends TestCase
         $this->actingAs($admin)->get('/summary')->assertOk()->assertSee('Eventos del día por empresa');
     }
 
+    public function test_company_can_be_assigned_to_an_imported_device_without_isapi_configuration(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Alpha', 'short_name' => 'AL']);
+        Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        $device = Device::create([
+            'source' => 'attendance', 'external_id' => 88, 'name' => 'Lector de personal', 'model' => 'DS-K1T671TM-3XF',
+            'ip_address' => '192.0.2.88', 'port' => 8000, 'location' => '',
+        ]);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
+            ->call('editDevice', $device->id)
+            ->assertSee('sin volver a capturar la conexión ISAPI')
+            ->set('companyId', (string) $company->id)
+            ->call('saveDevice')
+            ->assertHasNoErrors();
+
+        $this->assertSame($company->id, $device->fresh()->company_id);
+        $this->assertNull($device->fresh()->base_url);
+        $this->assertNull($device->fresh()->username);
+    }
+
     public function test_person_modal_create_and_edit_flow(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');

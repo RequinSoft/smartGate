@@ -852,6 +852,28 @@ class Workspace extends Component
     public function saveDevice(): void
     {
         Gate::authorize('devices.manage');
+        $device = $this->editingId ? Device::findOrFail($this->editingId) : null;
+        if ($device
+            && $this->password === ''
+            && $this->name === $device->name
+            && $this->model === $device->model
+            && $this->baseUrl === ($device->base_url ?? ($device->ip_address ? 'http://'.$device->ip_address : ''))
+            && $this->username === ($device->username ?? '')
+            && $this->location === ($device->location ?? '')
+            && $this->direction === $device->direction
+            && $this->readEnabled === $device->read_enabled
+            && $this->writeEnabled === $device->write_enabled) {
+            $values = $this->validate([
+                'companyId' => [Rule::requiredIf(fn () => Company::query()->limit(2)->count() >= 2), 'nullable', 'integer', 'exists:companies,id'],
+            ], attributes: ['companyId' => 'empresa']);
+            $companyId = ($values['companyId'] ?? '') !== '' ? (int) $values['companyId'] : Company::onlyOne()?->id;
+            DB::transaction(fn () => Device::lockForUpdate()->findOrFail($device->id)->update(['company_id' => $companyId]));
+            $this->resetForm();
+            $this->notify('Empresa del dispositivo actualizada.');
+
+            return;
+        }
+
         $this->baseUrl = rtrim($this->baseUrl, '/');
         $this->validate([
             'name' => 'required|string|max:255', 'model' => 'required|string|max:255',
