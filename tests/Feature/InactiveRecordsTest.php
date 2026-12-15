@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Livewire\Workspace;
+use App\Models\Group;
 use App\Models\Person;
+use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\RfidService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -25,7 +28,7 @@ class InactiveRecordsTest extends TestCase
     {
         $operator = User::factory()->create()->assignRole('Operador');
         $this->assertSame(
-            ['inactive-people', 'inactive-vehicles'],
+            ['inactive-summary', 'inactive-people', 'inactive-vehicles', 'inactive-rfid'],
             array_values(Workspace::menuGroupsFor($operator)['Inactivos']),
         );
         $this->actingAs($operator)->get('/inactive-people')->assertOk()->assertSee('Personal inactivo');
@@ -35,6 +38,35 @@ class InactiveRecordsTest extends TestCase
         $this->assertArrayNotHasKey('Inactivos', Workspace::menuGroupsFor($auditor));
         $this->actingAs($auditor)->get('/inactive-people')->assertForbidden();
         $this->get('/inactive-vehicles')->assertForbidden();
+    }
+
+    public function test_inactive_summary_counts_inactive_people_vehicles_and_rfid_by_permission(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $active = Person::create(['employee_number' => 'A-1', 'name' => 'Activa']);
+        Person::create(['employee_number' => 'I-1', 'name' => 'Inactiva', 'active' => false]);
+        Person::create(['employee_number' => 'I-2', 'name' => 'Inactiva dos', 'active' => false]);
+        Vehicle::create(['plate' => 'ACT-1', 'description' => 'Activo']);
+        Vehicle::create(['plate' => 'OFF-1', 'description' => 'Inactivo', 'active' => false]);
+        $rfid = app(RfidService::class);
+        $rfid->assign('100', $active->id, null, [], $admin);
+        $rfid->revoke($rfid->assign('200', $active->id, null, [], $admin)->id);
+        RfidTag::create(['number' => '300']);
+        RfidTag::create(['number' => '400', 'removed_at' => now()]);
+        Group::create(['name' => 'Vigente', 'source' => 'hikcentral', 'hikcentral_index_code' => 'org-a']);
+        Group::create(['name' => 'Borrado', 'source' => 'hikcentral', 'hikcentral_index_code' => 'org-b', 'removed_at' => now()]);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'inactive-summary'])
+            ->assertViewHas('inactiveSummary', [
+                'people' => ['total' => 2, 'of' => 3],
+                'vehicles' => ['total' => 1, 'of' => 2],
+                'rfid' => ['total' => 3, 'of' => 4, 'removed' => 1, 'revoked' => 1, 'unassigned' => 1],
+                'groups' => ['total' => 1, 'of' => 2],
+            ])
+            ->assertSeeInOrder(['RFID inactivos', '3', 'Grupos inactivos', '1', 'Personas inactivas', '2', 'Vehículos inactivos', '1']);
+
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        $this->actingAs($auditor)->get('/inactive-summary')->assertForbidden();
     }
 
     public function test_dashboard_counts_only_active_people_and_vehicles(): void

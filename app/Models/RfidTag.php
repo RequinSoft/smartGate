@@ -2,10 +2,23 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+
 class RfidTag extends AuditedModel
 {
+    public function assignments(): HasMany
+    {
+        return $this->hasMany(RfidAssignment::class);
+    }
+
+    public function activeAssignment(): HasOne
+    {
+        return $this->hasOne(RfidAssignment::class, 'active_tag_id');
+    }
+
     protected function casts(): array
     {
-        return ['for_vehicles' => 'boolean'];
+        return ['for_vehicles' => 'boolean', 'hikcentral_seen_at' => 'immutable_datetime', 'removed_at' => 'immutable_datetime'];
     }
 }

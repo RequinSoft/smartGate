@@ -60,6 +60,9 @@ class RfidService
             )) {
                 throw ValidationException::withMessages(['number' => 'La identidad de HikCentral cambió o ya existe historial de la tarjeta con esta persona.']);
             }
+            if ($tag->removed_at !== null) {
+                throw ValidationException::withMessages(['number' => 'El RFID fue eliminado de HikCentral y está inactivo.']);
+            }
             $history = RfidAssignment::where('rfid_tag_id', $tag->id)->pluck('id');
             if (Provisioning::whereIn('rfid_assignment_id', $history)->where('operation', 'delete')->where('status', '!=', 'applied')->exists()) {
                 throw ValidationException::withMessages(['number' => 'Hay revocaciones pendientes en los dispositivos. No se puede reutilizar el RFID.']);

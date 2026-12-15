@@ -47,13 +47,23 @@ class SyncHikCentralDirectory
             $rows[$code] = $row;
         }
 
-        $groups = DB::transaction(function () use ($rows) {
+        $removed = 0;
+        $groups = DB::transaction(function () use ($rows, &$removed) {
             $groups = [];
             foreach ($rows as $code => $row) {
                 $groups[$code] = Group::updateOrCreate(
                     ['hikcentral_index_code' => $row['orgIndexCode']],
-                    ['source' => 'hikcentral', 'name' => $row['orgName']],
+                    ['source' => 'hikcentral', 'name' => $row['orgName'], 'removed_at' => null],
                 );
+            }
+            // An empty catalog is never valid (HikCentral always has a root), so it never inactivates everything.
+            if ($rows !== []) {
+                Group::whereNotNull('hikcentral_index_code')->whereNull('removed_at')
+                    ->whereNotIn('id', array_map(fn (Group $group) => $group->id, $groups))
+                    ->get()->each(function (Group $group) use (&$removed): void {
+                        $group->update(['removed_at' => now()]);
+                        $removed++;
+                    });
             }
             $visited = [];
             foreach ($rows as $code => $row) {
@@ -92,19 +102,28 @@ class SyncHikCentralDirectory
             }
         }
 
-        return ['groups' => count($groups), 'linked' => $linked, 'deactivated' => $deactivated];
+        return ['groups' => count($groups), 'linked' => $linked, 'deactivated' => $deactivated, 'removed' => $removed];
     }
 
     public function cards(User $actor): array
     {
-        $linked = $skipped = $vehicleTags = $vehicleAssigned = 0;
+        $linked = $skipped = $vehicleTags = $vehicleAssigned = $restored = 0;
+        $seen = [];
+        $read = 0;
+        $removedTags = RfidTag::whereNotNull('removed_at')->pluck('id', 'number')->all();
         foreach ($this->linkedPeople() as [$person, $row]) {
             $vehicleEntry = $this->status->isInVehicleGroup($person->group);
-            if ((! $vehicleEntry && ! $person->active) || $person->employee_number !== ($row['personCode'] ?? null)) {
+            if ($person->employee_number !== ($row['personCode'] ?? null)) {
+                // Not read, so keep its tags out of the removal check.
+                foreach ($person->assignments()->with('tag')->get() as $assignment) {
+                    $seen[$assignment->tag->number] = true;
+                }
                 $skipped++;
 
                 continue;
             }
+            // Inactive people are read only to detect cards deleted from HikCentral; nothing is assigned to them.
+            $readOnly = ! $vehicleEntry && ! $person->active;
             $data = $this->client->post(config('hikvision.hikcentral.person_info_path'), [
                 'personCode' => $person->employee_number,
                 'appendInfo' => [6, 19],
@@ -114,10 +133,23 @@ class SyncHikCentralDirectory
                 || (isset($data['personId']) && $data['personId'] !== $person->hikcentral_id)) {
                 throw new RuntimeException('HikCentral devolvió un detalle de tarjetas inválido o de otra persona.');
             }
+            $read++;
+            if ($readOnly) {
+                $skipped++;
+            }
             foreach (array_unique(array_column($data['cards'] ?? [], 'cardNo')) as $number) {
                 if (! preg_match('/\A[0-9]{1,32}\z/', $number)) {
-                    $skipped++;
+                    $skipped += (int) ! $readOnly;
 
+                    continue;
+                }
+                $seen[$number] = true;
+                if (isset($removedTags[$number])) {
+                    RfidTag::whereKey($removedTags[$number])->first()?->update(['removed_at' => null]);
+                    unset($removedTags[$number]);
+                    $restored++;
+                }
+                if ($readOnly) {
                     continue;
                 }
                 if ($vehicleEntry) {
@@ -148,7 +180,35 @@ class SyncHikCentralDirectory
             }
         }
 
-        return ['assigned' => $linked, 'skipped' => $skipped, 'vehicle_tags' => $vehicleTags, 'vehicle_assigned' => $vehicleAssigned];
+        $removed = $read === 0 ? 0 : $this->inactivateRemovedTags($seen);
+
+        return ['assigned' => $linked, 'skipped' => $skipped, 'vehicle_tags' => $vehicleTags, 'vehicle_assigned' => $vehicleAssigned,
+            'removed' => $removed, 'restored' => $restored];
+    }
+
+    /**
+     * Marks tags read from HikCentral and inactivates (revoking their current assignment) those no longer linked to anyone there.
+     * Returns the number of tags inactivated.
+     */
+    private function inactivateRemovedTags(array $seen): int
+    {
+        foreach (array_chunk(array_map('strval', array_keys($seen)), 500) as $numbers) {
+            RfidTag::whereIn('number', $numbers)->update(['hikcentral_seen_at' => now()]);
+        }
+        $removed = 0;
+        RfidTag::whereNotNull('hikcentral_seen_at')->whereNull('removed_at')->with('activeAssignment')
+            ->get()->each(function (RfidTag $tag) use ($seen, &$removed): void {
+                if (isset($seen[$tag->number])) {
+                    return;
+                }
+                if ($tag->activeAssignment) {
+                    $this->rfid->revoke($tag->activeAssignment->id);
+                }
+                $tag->update(['removed_at' => now()]);
+                $removed++;
+            });
+
+        return $removed;
     }
 
     /** Registers a card of the vehicle group as a vehicle-only tag. Returns true when the tag was created or newly marked. */

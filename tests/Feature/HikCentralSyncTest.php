@@ -290,6 +290,59 @@ class HikCentralSyncTest extends TestCase
         $this->actingAs($admin)->get('/logs-hikcentral')->assertOk()->assertSee('Bajas aplicadas: 1');
     }
 
+    public function test_groups_and_cards_deleted_from_hikcentral_become_inactive_and_return_when_they_reappear(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $person = Person::create(['employee_number' => '001', 'name' => 'Importado']);
+        $manual = Person::create(['employee_number' => '900', 'name' => 'Sin HikCentral']);
+        app(RfidService::class)->assign('0900', $manual->id, null, [], $admin);
+        HikCentralSync::query()->whereIn('resource', ['groups', 'people', 'cards'])->update(['enabled' => true]);
+        HikCentralSync::findOrFail('cards')->update(['configured_by' => $admin->id]);
+        $groups = fn (bool $withNorte) => $this->listing(array_values(array_filter([
+            ['orgIndexCode' => 'org-a', 'orgName' => 'Empresa', 'parentOrgIndexCode' => '0'],
+            $withNorte ? ['orgIndexCode' => 'org-b', 'orgName' => 'Norte', 'parentOrgIndexCode' => 'org-a'] : null,
+        ])));
+        $cards = fn (array $numbers) => Http::response(['code' => '0', 'data' => [
+            'personCode' => '001', 'personId' => 'id-001', 'cards' => array_map(fn ($number) => ['cardNo' => $number], $numbers),
+        ]]);
+        Http::fake([
+            self::BASE.'/org/orgList' => Http::sequence()->pushResponse($groups(true))->pushResponse($groups(false))->pushResponse($groups(true)),
+            self::BASE.'/person/personList' => $this->listing([
+                ['personId' => 'id-001', 'personCode' => '001', 'personName' => 'Importado', 'orgIndexCode' => 'org-a'],
+            ]),
+            self::BASE.'/person/personCode/personInfo' => Http::sequence()
+                ->pushResponse($cards(['0001', '0002']))->pushResponse($cards(['0001']))->pushResponse($cards(['0001', '0002'])),
+        ]);
+
+        $this->runJob(manual: true);
+        $this->assertDatabaseHas('rfid_assignments', ['person_id' => $person->id, 'revoked_at' => null, 'active_tag_id' => RfidTag::where('number', '0002')->value('id')]);
+
+        $this->runJob(manual: true);
+        $removedTag = RfidTag::where('number', '0002')->firstOrFail();
+        $this->assertNotNull($removedTag->removed_at);
+        $this->assertNull(RfidTag::where('number', '0001')->value('removed_at'));
+        $this->assertNull(RfidTag::where('number', '0900')->value('removed_at'));
+        $this->assertDatabaseMissing('rfid_assignments', ['rfid_tag_id' => $removedTag->id, 'revoked_at' => null]);
+        $this->assertNotNull(Group::where('hikcentral_index_code', 'org-b')->value('removed_at'));
+        $this->assertNull(Group::where('hikcentral_index_code', 'org-a')->value('removed_at'));
+        $this->actingAs($admin)->get('/inactive-rfid')->assertOk()->assertSee('0002')->assertSee('Importado')->assertDontSee('0900');
+        $this->actingAs($admin)->get('/rfid-tags')->assertOk()->assertDontSee('0002');
+        $this->actingAs($admin)->get('/inactive-groups')->assertOk()->assertSee('Norte');
+        $this->actingAs($admin)->get('/groups')->assertOk()->assertDontSee('Norte');
+        $this->actingAs($admin)->get('/inactive-summary')->assertOk()->assertSee('Grupos inactivos')->assertSee('1 eliminados de HikCentral');
+        $this->actingAs($admin)->get('/logs-hikcentral')->assertOk()
+            ->assertSee('RFID eliminados en HikCentral: 1')->assertSee('Grupos eliminados en HikCentral: 1');
+        $this->expectExceptionMessage('eliminado de HikCentral');
+        try {
+            app(RfidService::class)->assign('0002', $manual->id, null, [], $admin);
+        } catch (ValidationException $exception) {
+            $this->runJob(manual: true);
+            $this->assertNull($removedTag->fresh()->removed_at);
+            $this->assertNull(Group::where('hikcentral_index_code', 'org-b')->value('removed_at'));
+            throw new RuntimeException(collect($exception->errors())->flatten()->first());
+        }
+    }
+
     public function test_tls_pin_must_be_a_sha256_public_key_fingerprint(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');

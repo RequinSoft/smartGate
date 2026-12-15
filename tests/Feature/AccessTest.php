@@ -308,11 +308,13 @@ class AccessTest extends TestCase
         ]);
 
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
+            ->assertDontSee('device-modal-title')
             ->call('editDevice', $device->id)
-            ->assertSee('sin volver a capturar la conexión ISAPI')
+            ->assertSee('device-modal-title')->assertSee('sin volver a capturar la conexión ISAPI')
             ->set('companyId', (string) $company->id)
             ->call('saveDevice')
-            ->assertHasNoErrors();
+            ->assertHasNoErrors()
+            ->assertDontSee('device-modal-title');
 
         $this->assertSame($company->id, $device->fresh()->company_id);
         $this->assertNull($device->fresh()->base_url);

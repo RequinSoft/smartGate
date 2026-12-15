@@ -9,6 +9,11 @@ class Group extends AuditedModel
 {
     public const BAJA_NAMES = ['BAJA', 'BAJAS'];
 
+    protected function casts(): array
+    {
+        return ['removed_at' => 'immutable_datetime'];
+    }
+
     public function isBaja(): bool
     {
         return in_array(mb_strtoupper(trim((string) $this->name)), self::BAJA_NAMES, true);

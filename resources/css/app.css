@@ -66,3 +66,13 @@ fieldset { border: 1px solid var(--beige-border); border-radius: 8px; padding: 1
 .vehicle-photo { width: 80px; height: 56px; object-fit: cover; border: 1px solid var(--beige-border); border-radius: 6px; background: var(--beige-soft); }.vehicle-photo-preview { display: block; width: min(100%, 320px); height: 180px; object-fit: contain; margin: 0 0 18px; border: 1px solid var(--beige-border); border-radius: 8px; background: var(--beige-soft); }
 .modal-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; background: #101e36b3; backdrop-filter: blur(3px); overflow-y: auto; }.modal { width: 100%; max-width: 640px; background: var(--beige-surface); border: 1px solid var(--beige-border); border-radius: 12px; padding: 24px; box-shadow: 0 20px 60px #101e3666; }.modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }.modal-header h2 { margin: 0; }.modal-close { background: transparent; color: var(--navy-muted); font-size: 22px; line-height: 1; padding: 4px 10px; }.modal-close:hover { background: var(--beige-soft); color: var(--navy); }
 .badge-entry { background: var(--success-bg); border-color: var(--success-border); color: var(--success-text); font-weight: 650; }.badge-exit { background: var(--navy); border-color: var(--navy); color: var(--beige-surface); font-weight: 650; }.badge-denied { background: var(--error-bg); border-color: var(--error-border); color: var(--error-text); font-weight: 650; }
+
+.swal2-popup.swal-smartgate { background: var(--beige-surface); color: var(--navy); border: 1px solid var(--beige-border); border-radius: 12px; font-family: inherit; }
+.swal-smartgate .swal2-title { color: var(--navy-deep); font-size: 1.3rem; }
+.swal-smartgate .swal2-html-container { color: var(--navy); font-size: 1rem; }
+.swal-smartgate .swal2-styled { border-radius: 7px; font-weight: 650; padding: 9px 17px; }
+.swal-smartgate .swal2-styled.swal2-confirm { background: var(--navy); color: var(--beige-surface); }
+.swal-smartgate .swal2-styled.swal2-confirm.swal-danger { background: var(--error-text); }
+.swal-smartgate .swal2-styled.swal2-cancel { background: var(--beige-soft); color: var(--navy); border: 1px solid var(--control-border); }
+.swal-smartgate .swal2-styled:focus-visible { box-shadow: 0 0 0 3px var(--focus); }
+.swal-smartgate .swal2-icon.swal2-question { border-color: var(--focus); color: var(--focus); }

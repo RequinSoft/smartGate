@@ -11,7 +11,31 @@
     @endif
     <div wire:loading class="alert">Procesando solicitud…</div>
 
-    @if(in_array($section, ['people', 'inactive-people']))
+    @if($section === 'inactive-summary')
+        <div class="stats">
+            @isset($inactiveSummary['rfid'])
+                <section class="card"><span>RFID inactivos</span><strong>{{ $inactiveSummary['rfid']['total'] }}</strong>
+                    <small class="muted">de {{ $inactiveSummary['rfid']['of'] }} registrados · {{ $inactiveSummary['rfid']['removed'] }} eliminados de HikCentral · {{ $inactiveSummary['rfid']['revoked'] }} revocados · {{ $inactiveSummary['rfid']['unassigned'] }} nunca asignados</small>
+                    <div class="actions"><a class="button secondary" href="{{ route('inactive-rfid') }}">Ver RFID inactivos</a></div></section>
+            @endisset
+            @isset($inactiveSummary['groups'])
+                <section class="card"><span>Grupos inactivos</span><strong>{{ $inactiveSummary['groups']['total'] }}</strong>
+                    <small class="muted">de {{ $inactiveSummary['groups']['of'] }} registrados · eliminados de HikCentral</small>
+                    <div class="actions"><a class="button secondary" href="{{ route('inactive-groups') }}">Ver grupos inactivos</a></div></section>
+            @endisset
+            @isset($inactiveSummary['people'])
+                <section class="card"><span>Personas inactivas</span><strong>{{ $inactiveSummary['people']['total'] }}</strong>
+                    <small class="muted">de {{ $inactiveSummary['people']['of'] }} registradas</small>
+                    <div class="actions"><a class="button secondary" href="{{ route('inactive-people') }}">Ver personal inactivo</a></div></section>
+            @endisset
+            @isset($inactiveSummary['vehicles'])
+                <section class="card"><span>Vehículos inactivos</span><strong>{{ $inactiveSummary['vehicles']['total'] }}</strong>
+                    <small class="muted">de {{ $inactiveSummary['vehicles']['of'] }} registrados</small>
+                    <div class="actions"><a class="button secondary" href="{{ route('inactive-vehicles') }}">Ver vehículos inactivos</a></div></section>
+            @endisset
+        </div>
+        <p class="muted small">Un RFID está inactivo cuando no tiene una asignación vigente: fue eliminado de HikCentral, revocado o nunca se asignó. Los grupos y RFID eliminados de HikCentral se pasan a inactivos en la sincronización.</p>
+    @elseif(in_array($section, ['people', 'inactive-people']))
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar por nombre o número" wire:model.live.debounce.400ms="search" />
@@ -87,6 +111,17 @@
                 </div>
             </div>
         @endif
+    @elseif($section === 'inactive-rfid')
+        <section class="card">
+            <x-input label="Buscar RFID" wire:model.live.debounce.400ms="search" />
+            <p class="muted">RFID que ya no están ligados a ninguna persona en HikCentral. Su asignación se revocó y se envió la baja a los dispositivos. Se reactivan si vuelven a aparecer en HikCentral.</p>
+            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th><th>Último titular</th><th>Eliminado</th></tr></thead><tbody>
+                @forelse($rows as $row)
+                    @php($last = $row->assignments->first())
+                    <tr wire:key="inactive-rfid-{{ $row->id }}"><td>{{ $row->number }}</td><td>{{ $row->for_vehicles ? 'Para vehículos' : 'General' }}</td><td>{{ $last?->person?->name ?? $last?->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->removed_at) }}</td></tr>
+                @empty<tr><td colspan="4" class="empty">No hay RFID inactivos.</td></tr>@endforelse
+            </tbody></table></div>{{ $rows->links() }}
+        </section>
     @elseif($section === 'rfid-tags')
         <section class="card">
             <div class="toolbar">
@@ -153,7 +188,7 @@
                 <button type="button" wire:click="createAssignment">+ Añadir asignación</button>
             </div>
             <div class="table-wrap"><table><thead><tr><th>RFID</th><th>Persona</th><th>Vehículo</th><th>Desde</th><th>Revocada</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="assignment-{{ $row->id }}"><td>{{ $row->tag->number }}</td><td>{{ $row->person?->name ?? '—' }}</td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->assigned_at) }}</td><td>{{ $row->revoked_at ? \App\Support\Settings::local($row->revoked_at) : 'Activa' }}</td><td>@unless($row->revoked_at)<button class="danger" wire:click="revoke({{ $row->id }})" wire:confirm="¿Revocar este RFID y solicitar la baja en todos sus equipos?">Revocar</button>@endunless</td></tr>
+                @forelse($rows as $row)<tr wire:key="assignment-{{ $row->id }}"><td>{{ $row->tag->number }}</td><td>{{ $row->person?->name ?? '—' }}</td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->assigned_at) }}</td><td>{{ $row->revoked_at ? \App\Support\Settings::local($row->revoked_at) : 'Activa' }}</td><td>@unless($row->revoked_at)<button class="danger" wire:click="revoke({{ $row->id }})" data-confirm="¿Revocar este RFID y solicitar la baja en todos sus equipos?">Revocar</button>@endunless</td></tr>
                 @empty<tr><td colspan="6" class="empty">No hay asignaciones.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -193,7 +228,7 @@
                                 <td>
                                     <div class="actions">
                                         <button type="button" class="secondary" wire:click="editCompany({{ $row->id }})">Editar</button>
-                                        <button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" wire:confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>
+                                        <button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" data-confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>
                                     </div>
                                 </td>
                             </tr>
@@ -230,10 +265,20 @@
         @endif
     @elseif($section === 'devices')
         <div class="alert">ISAPI requiere validación por modelo y firmware. No active lectura/escritura hasta probar en un equipo de ensayo. El DS-K2801 puede requerir otro protocolo o SDK; su compatibilidad no está confirmada.</div>
+        @if($editingId)
+            <div class="modal-backdrop" wire:click.self="resetForm" wire:keydown.escape.window="resetForm">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
+                    <div class="modal-header">
+                        <h2 id="device-modal-title">Editar dispositivo</h2>
+                        <button type="button" class="modal-close" wire:click="resetForm" aria-label="Cerrar">&times;</button>
+                    </div>
+                    <p class="muted">Para cambiar únicamente la empresa, selecciónala y guarda sin volver a capturar la conexión ISAPI.</p>
+        @else
         <section class="card">
-            <h2>{{ $editingId ? 'Editar dispositivo' : 'Registrar dispositivo' }}</h2>
-            @if($editingId)<p class="muted">Para cambiar únicamente la empresa, selecciónala y guarda sin volver a capturar la conexión ISAPI.</p>@endif
+            <h2>Registrar dispositivo</h2>
+        @endif
             <form wire:submit="saveDevice">
+                @if($editingId && $errors->any())<div role="alert" class="alert error"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
                 <div class="form-grid">
                     <x-input label="Nombre del equipo" wire:model="name" required />
                     <x-input label="Modelo y firmware" wire:model="model" list="device-models" required />
@@ -252,9 +297,14 @@
                 </div>
                 <label class="check"><input type="checkbox" wire:model="readEnabled"> Lectura ISAPI validada y habilitada</label>
                 <label class="check"><input type="checkbox" wire:model="writeEnabled"> Escritura ISAPI validada y habilitada</label>
-                <div class="actions"><button>Guardar</button><button class="secondary" type="button" wire:click="resetForm">Limpiar</button></div>
+                <div class="actions"><button wire:loading.attr="disabled">Guardar</button><button class="secondary" type="button" wire:click="resetForm">{{ $editingId ? 'Cancelar' : 'Limpiar' }}</button></div>
             </form>
+        @if($editingId)
+                </div>
+            </div>
+        @else
         </section>
+        @endif
         <section class="card">
             <h2>Disponibles en HikCentral</h2>
             <p class="muted">Equipos obtenidos en la última sincronización de HikCentral. No forman parte del sistema hasta que los agregue; después complete su URL ISAPI, credenciales y ubicación.@if($companies->count() === 1) Se asignarán a la empresa <strong>{{ $companies->first()->name }}</strong>.@elseif($companies->count() >= 2) Elija la empresa de cada equipo antes de agregarlo.@endif</p>
@@ -276,18 +326,18 @@
         @endcan
         <section class="card">
             <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo</th><th>IP / estado</th><th>Ubicación</th><th>Lectura / escritura</th><th>Última lectura</th><th>Error</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small><br><small>{{ $row->company?->name ?? 'Sin empresa' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif<button class="danger" wire:click="deleteDevice({{ $row->id }})" wire:confirm="¿Eliminar este dispositivo de SmartGate? Si sigue en HikCentral volverá a la lista de disponibles. Solo es posible si no tiene movimientos ni envíos de RFID." wire:loading.attr="disabled" wire:target="deleteDevice">Eliminar</button></div></td></tr>
+                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small><br><small>{{ $row->company?->name ?? 'Sin empresa' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif<button class="danger" wire:click="deleteDevice({{ $row->id }})" data-confirm="¿Eliminar este dispositivo de SmartGate? Si sigue en HikCentral volverá a la lista de disponibles. Solo es posible si no tiene movimientos ni envíos de RFID." wire:loading.attr="disabled" wire:target="deleteDevice">Eliminar</button></div></td></tr>
                 @empty<tr><td colspan="8" class="empty">Registre sus puntos de acceso.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
-    @elseif($section === 'groups')
+    @elseif(in_array($section, ['groups', 'inactive-groups']))
         <section class="card">
             <x-input label="Buscar grupo" wire:model.live.debounce.400ms="search" />
-            <p class="muted">Grupos recibidos de interfazH o HikCentral. El ID externo corresponde al identificador del sistema de origen.</p>
-            <div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Grupo padre</th><th>Origen</th><th>ID externo</th><th>Personas</th></tr></thead><tbody>
+            <p class="muted">{{ $section === 'groups' ? 'Grupos recibidos de interfazH o HikCentral. El ID externo corresponde al identificador del sistema de origen.' : 'Grupos que ya no existen en HikCentral. Se reactivan automáticamente si vuelven a aparecer en la sincronización.' }}</p>
+            <div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Grupo padre</th><th>Origen</th><th>ID externo</th><th>Personas</th>@if($section === 'inactive-groups')<th>Eliminado</th>@endif</tr></thead><tbody>
                 @forelse($rows as $row)
-                    <tr wire:key="group-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->parent?->name ?? '—' }}</td><td>{{ $row->source }}</td><td>{{ $row->hikcentral_index_code ?? $row->external_id }}</td><td>{{ $row->people_count }}</td></tr>
-                @empty<tr><td colspan="5" class="empty">No hay grupos para mostrar.</td></tr>@endforelse
+                    <tr wire:key="group-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->parent?->name ?? '—' }}</td><td>{{ $row->source }}</td><td>{{ $row->hikcentral_index_code ?? $row->external_id }}</td><td>{{ $row->people_count }}</td>@if($section === 'inactive-groups')<td>{{ \App\Support\Settings::local($row->removed_at) }}</td>@endif</tr>
+                @empty<tr><td colspan="6" class="empty">{{ $section === 'groups' ? 'No hay grupos para mostrar.' : 'No hay grupos inactivos.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
     @elseif($section === 'integrations')
@@ -352,7 +402,7 @@
                     @can('settings.manage')
                         <button type="submit" class="secondary" wire:loading.attr="disabled">Guardar preferencias</button>
                     @endcan
-                    <button type="button" wire:click="syncHikcentralNow" wire:loading.attr="disabled" wire:confirm="¿Sincronizar ahora los recursos habilitados según las preferencias guardadas?">Sincronizar ahora</button>
+                    <button type="button" wire:click="syncHikcentralNow" wire:loading.attr="disabled" data-confirm="¿Sincronizar ahora los recursos habilitados según las preferencias guardadas?">Sincronizar ahora</button>
                 </div>
             </form>
         </section>
@@ -371,7 +421,7 @@
                         </x-select>
                     </div>
                     @if($hikcentralGroups->isEmpty())<p class="muted small">Sincronice los grupos de HikCentral para poder elegir uno.</p>@endif
-                    <div class="actions"><button type="submit" wire:loading.attr="disabled" wire:target="saveHikcentralInactiveGroup" wire:confirm="Las personas de este grupo se darán de baja y sus tarjetas se desactivarán. ¿Continuar?">Guardar grupo de bajas</button></div>
+                    <div class="actions"><button type="submit" wire:loading.attr="disabled" wire:target="saveHikcentralInactiveGroup" data-confirm="Las personas de este grupo se darán de baja y sus tarjetas se desactivarán. ¿Continuar?">Guardar grupo de bajas</button></div>
                 </form>
             @else
                 <p>{{ $hikcentralGroups->firstWhere('hikcentral_index_code', $hikcentralInactiveGroup)?->name ?? 'Sin grupo de bajas' }}</p>
@@ -442,11 +492,11 @@
                 </div>
             @endif
             <div class="actions">
-                <button wire:click="generateInterfaceHToken" wire:loading.attr="disabled" wire:confirm="Generar un token nuevo revocará el token anterior. ¿Continuar?">
+                <button wire:click="generateInterfaceHToken" wire:loading.attr="disabled" data-confirm="Generar un token nuevo revocará el token anterior. ¿Continuar?">
                     {{ $interfaceHTokenActive ? 'Rotar token' : 'Generar token' }}
                 </button>
                 @if($interfaceHTokenActive)
-                    <button class="danger" wire:click="revokeInterfaceHToken" wire:loading.attr="disabled" wire:confirm="¿Revocar el token? interfazH perderá acceso hasta que configure uno nuevo.">Revocar token</button>
+                    <button class="danger" wire:click="revokeInterfaceHToken" wire:loading.attr="disabled" data-confirm="¿Revocar el token? interfazH perderá acceso hasta que configure uno nuevo.">Revocar token</button>
                 @endif
             </div>
             <p class="muted small">Configure el token generado como token Bearer de la conexión SmartGate en interfazH. Use HTTPS y no lo incluya en el repositorio ni en tickets o bitácoras.</p>

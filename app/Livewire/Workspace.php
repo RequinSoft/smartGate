@@ -61,8 +61,11 @@ class Workspace extends Component
         'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
         'people' => ['Personal', 'people.manage'],
         'vehicles' => ['Vehículos', 'vehicles.manage'],
+        'inactive-summary' => ['Resumen de inactivos', ['people.manage', 'vehicles.manage', 'rfid.manage', 'integrations.manage']],
         'inactive-people' => ['Personal inactivo', 'people.manage'],
         'inactive-vehicles' => ['Vehículos inactivos', 'vehicles.manage'],
+        'inactive-rfid' => ['RFID inactivos', 'rfid.manage'],
+        'inactive-groups' => ['Grupos inactivos', 'integrations.manage'],
         'rfid-tags' => ['RFID', 'rfid.manage'],
         'rfid' => ['Asignaciones RFID', 'rfid.manage'],
         'companies' => ['Empresas', 'settings.manage'],
@@ -96,7 +99,7 @@ class Workspace extends Component
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
         'Logs' => ['logs-hikcentral'],
         'Auditorías' => ['audit', 'audit-logins', 'audit-people', 'audit-vehicles', 'audit-companies', 'audit-devices', 'audit-groups', 'audit-rfid-tags', 'audit-rfid', 'audit-users', 'audit-roles'],
-        'Inactivos' => ['inactive-people', 'inactive-vehicles'],
+        'Inactivos' => ['inactive-summary', 'inactive-people', 'inactive-vehicles', 'inactive-rfid', 'inactive-groups'],
     ];
 
     public const MENU_ICONS = [
@@ -105,8 +108,11 @@ class Workspace extends Component
         'vehicle-events' => 'M5 13h14l-2-5H7l-2 5Zm0 0v4h14v-4M7 17v2m10-2v2M2 10h3m14 0h3',
         'people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.5a4 4 0 0 1 0 7.75M20 21v-2a4 4 0 0 0-3-3.87',
         'vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M6 13v-2m12 2v-2',
+        'inactive-summary' => 'M4 20V10m6 10V4m6 16v-7m4 7H2',
         'inactive-people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-6 4 4m0-4-4 4',
         'inactive-vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M9 10h6',
+        'inactive-rfid' => 'M3 5h18v14H3zM6 9h5m-5 4h3m7-3 4 4m0-4-4 4',
+        'inactive-groups' => 'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4M2 2l20 20',
         'rfid' => 'M12 3 5 6v5c0 4.5 2.9 8.5 7 10 4.1-1.5 7-5.5 7-10V6l-7-3Zm-3 9h6m-3-3v6',
         'rfid-tags' => 'M3 5h18v14H3zM6 9h5m-5 4h3m6-4a4 4 0 0 1 0 6m3-8a7 7 0 0 1 0 10',
         'companies' => 'M3 21h18M5 21V3h10v18m0-12h4v12M9 7h2m-2 4h2m-2 4h2',
@@ -266,7 +272,7 @@ class Workspace extends Component
     {
         abort_unless(isset(self::SECTIONS[$section]), 404);
         $this->section = $section;
-        Gate::authorize(self::SECTIONS[$section][1]);
+        self::authorizeSection($section);
         $this->from = now(Settings::timezone())->subDays(7)->format('Y-m-d');
         $this->to = now(Settings::timezone())->format('Y-m-d');
         $this->appliedFilters = $this->filters();
@@ -1168,8 +1174,9 @@ class Workspace extends Component
                 $failed = $attempt->description === 'hikcentral.sync.failed';
                 $metrics = match ($resource) {
                     'people' => ['count' => 'Personas procesadas'],
-                    'groups' => ['groups' => 'Grupos procesados', 'linked' => 'Personas vinculadas', 'deactivated' => 'Bajas aplicadas'],
-                    'cards' => ['assigned' => 'Tarjetas asignadas', 'skipped' => 'Omitidas', 'vehicle_tags' => 'Tags de vehículo nuevos', 'vehicle_assigned' => 'Asignados a vehículos'],
+                    'groups' => ['groups' => 'Grupos procesados', 'linked' => 'Personas vinculadas', 'deactivated' => 'Bajas aplicadas', 'removed' => 'Grupos eliminados en HikCentral'],
+                    'cards' => ['assigned' => 'Tarjetas asignadas', 'skipped' => 'Omitidas', 'vehicle_tags' => 'Tags de vehículo nuevos', 'vehicle_assigned' => 'Asignados a vehículos',
+                        'removed' => 'RFID eliminados en HikCentral', 'restored' => 'RFID reactivados'],
                     'photos' => ['photos' => 'Fotos guardadas'],
                     'devices' => ['devices' => 'Dispositivos en HikCentral', 'new' => 'Nuevos', 'pending' => 'Pendientes de agregar'],
                     'events' => ['events' => 'Eventos nuevos', 'doors' => 'Puertas consultadas', 'rejected' => 'Tipos rechazados por HikCentral'],
@@ -1210,7 +1217,7 @@ class Workspace extends Component
 
     public function render()
     {
-        Gate::authorize(self::SECTIONS[$this->section][1]);
+        self::authorizeSection($this->section);
         $isAudit = AuditLog::includes($this->section);
         $rows = match ($this->section) {
             'people', 'inactive-people' => Person::with('group')->where('active', $this->section === 'people')
@@ -1220,9 +1227,13 @@ class Workspace extends Component
             'companies' => Company::query()->when($this->search !== '', fn ($query) => $query->whereAny(['name', 'short_name', 'location'], 'like', '%'.$this->search.'%'))
                 ->orderBy('name')->orderBy('id')->paginate(20),
             'devices' => Device::with('company')->withCount('readers')->orderBy('name')->paginate(20),
-            'groups' => Group::with('parent')->withCount('people')->where('name', 'like', '%'.$this->search.'%')->orderBy('name')->orderBy('id')->paginate(20),
+            'groups', 'inactive-groups' => Group::with('parent')->withCount('people')
+                ->when($this->section === 'groups', fn ($q) => $q->whereNull('removed_at'), fn ($q) => $q->whereNotNull('removed_at'))
+                ->where('name', 'like', '%'.$this->search.'%')->orderBy('name')->orderBy('id')->paginate(20),
             'rfid' => RfidAssignment::with(['person', 'vehicle', 'tag'])->latest('id')->paginate(20),
-            'rfid-tags' => RfidTag::where('number', 'like', '%'.$this->search.'%')->latest('id')->paginate(20),
+            'rfid-tags' => RfidTag::whereNull('removed_at')->where('number', 'like', '%'.$this->search.'%')->latest('id')->paginate(20),
+            'inactive-rfid' => RfidTag::whereNotNull('removed_at')->with(['assignments' => fn ($q) => $q->with(['person', 'vehicle'])->latest('id')])
+                ->where('number', 'like', '%'.$this->search.'%')->latest('removed_at')->latest('id')->paginate(20),
             'users' => User::with('roles')->orderBy('name')->paginate(20),
             'movements' => MovementQuery::build($this->appliedFilters)->paginate(25),
             default => $isAudit ? AuditLog::query($this->section)->paginate(30) : null,
@@ -1232,7 +1243,7 @@ class Workspace extends Component
             'rows' => $rows,
             'isAudit' => $isAudit,
             'hikcentralGroups' => $this->section === 'integrations'
-                ? Group::whereNotNull('hikcentral_index_code')->orderBy('name')->get(['id', 'name', 'hikcentral_index_code'])
+                ? Group::whereNotNull('hikcentral_index_code')->whereNull('removed_at')->orderBy('name')->get(['id', 'name', 'hikcentral_index_code'])
                 : collect(),
             'hikcentralDevices' => $this->section === 'devices' && Gate::allows('devices.manage')
                 ? HikCentralDevice::whereNull('device_id')->whereNull('removed_at')->orderBy('name')->get()
@@ -1249,7 +1260,8 @@ class Workspace extends Component
                 : collect(),
             'hikcentralSyncStatus' => $this->section === 'integrations' ? HikCentralSync::all()->keyBy('resource') : collect(),
             'hikcentralSyncHistory' => $this->section === 'logs-hikcentral' ? $this->hikcentralSyncHistory() : collect(),
-            'rfidTags' => $this->section === 'rfid' ? RfidTag::orderBy('number')->get() : collect(),
+            'inactiveSummary' => $this->section === 'inactive-summary' ? $this->inactiveSummary() : [],
+            'rfidTags' => $this->section === 'rfid' ? RfidTag::whereNull('removed_at')->orderBy('number')->get() : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),
             'people' => in_array($this->section, ['rfid', 'movements']) ? Person::orderBy('name')->get() : collect(),
@@ -1290,12 +1302,45 @@ class Workspace extends Component
         ];
     }
 
+    private static function authorizeSection(string $section): void
+    {
+        // A section listing several permissions is available with any of them.
+        abort_unless(auth()->user()?->canAny((array) self::SECTIONS[$section][1]), 403);
+    }
+
+    private function inactiveSummary(): array
+    {
+        $summary = [];
+        if (Gate::allows('people.manage')) {
+            $summary['people'] = ['total' => Person::where('active', false)->count(), 'of' => Person::count()];
+        }
+        if (Gate::allows('vehicles.manage')) {
+            $summary['vehicles'] = ['total' => Vehicle::where('active', false)->count(), 'of' => Vehicle::count()];
+        }
+        if (Gate::allows('rfid.manage')) {
+            // A tag is inactive when no current assignment holds it.
+            $inactive = RfidTag::whereDoesntHave('activeAssignment');
+            $summary['rfid'] = [
+                'total' => (clone $inactive)->count(),
+                'of' => RfidTag::count(),
+                'removed' => RfidTag::whereNotNull('removed_at')->count(),
+                'revoked' => (clone $inactive)->whereNull('removed_at')->has('assignments')->count(),
+                'unassigned' => (clone $inactive)->whereNull('removed_at')->doesntHave('assignments')->count(),
+            ];
+        }
+        if (Gate::allows('integrations.manage')) {
+            $summary['groups'] = ['total' => Group::whereNotNull('removed_at')->count(), 'of' => Group::count()];
+        }
+
+        return $summary;
+    }
+
     public static function menuGroupsFor(User $user): array
     {
         return array_filter(array_map(
             fn (array $sections) => array_filter(
                 $sections,
-                fn (string $section) => $user->can(self::SECTIONS[$section][1]),
+                fn (string $section) => $user->canAny((array) self::SECTIONS[$section][1]),
             ),
             self::MENU_GROUPS,
         ));
