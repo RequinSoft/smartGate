@@ -82,24 +82,19 @@ class InterfaceHTokenManagementTest extends TestCase
 
         $this->actingAs($operator)->get('/interfaceh')->assertForbidden();
         Livewire::actingAs($operator)
-            ->test(Workspace::class, ['section' => 'interfaceh'])
+            ->test(Workspace::class, ['section' => 'dashboard'])
             ->call('generateInterfaceHToken')
             ->assertForbidden();
         $this->assertDatabaseCount('interfaceh_api_tokens', 0);
     }
 
-    public function test_navigation_shows_separate_operational_and_administrative_blocks(): void
+    public function test_interfaceh_opens_the_configuration_block_in_the_menu(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');
-        $this->actingAs($admin)->get('/dashboard')
+        $response = $this->actingAs($admin)->get('/interfaceh')
             ->assertOk()
-            ->assertSee('Operativos')
-            ->assertSee('Administrativos')
-            ->assertSee('API interfazH')
-            ->assertSee('summary class="nav-title"', false)
-            ->assertSee('class="nav-group" open', false)
-            ->assertSee('class="nav-links"', false)
-            ->assertSee('class="nav-icon"', false);
+            ->assertSee('API interfazH');
+        $this->assertMatchesRegularExpression('~<details class="nav-group"\s+open\s*>\s*<summary class="nav-title">\s*<span>Configuración</span>~', $response->getContent());
 
         $operator = User::factory()->create()->assignRole('Operador');
         $this->actingAs($operator)->get('/dashboard')

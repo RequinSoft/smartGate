@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\HikCentralEventTypes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -29,5 +30,28 @@ class Movement extends Model
     public function device(): BelongsTo
     {
         return $this->belongsTo(Device::class);
+    }
+
+    public function reader(): BelongsTo
+    {
+        return $this->belongsTo(DeviceReader::class, 'device_reader_id');
+    }
+
+    /**
+     * Human-readable passage: denied attempts are not reported as an entry or exit.
+     */
+    public function passage(): string
+    {
+        $outcome = HikCentralEventTypes::outcome($this->event_type);
+
+        return match ($this->direction) {
+            'entry' => match ($outcome) {
+                'granted' => 'Entró', 'denied' => 'Entrada denegada', default => 'Entrada'
+            },
+            'exit' => match ($outcome) {
+                'granted' => 'Salió', 'denied' => 'Salida denegada', default => 'Salida'
+            },
+            default => $outcome === 'denied' ? 'Acceso denegado' : 'Sentido no determinado',
+        };
     }
 }

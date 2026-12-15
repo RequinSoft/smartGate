@@ -2,22 +2,34 @@
 
 namespace App\Livewire;
 
-use App\Jobs\ImportHikCentralPeople;
 use App\Jobs\PollDevice;
 use App\Jobs\ProvisionRfid;
 use App\Jobs\RunBackup;
+use App\Jobs\SyncHikCentral;
+use App\Models\Company;
 use App\Models\Device;
+use App\Models\DeviceReader;
 use App\Models\Group;
+use App\Models\HikCentralDevice;
+use App\Models\HikCentralSync;
+use App\Models\Movement;
 use App\Models\Person;
 use App\Models\Provisioning;
 use App\Models\RfidAssignment;
 use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\ApplyGroupStatus;
+use App\Services\HikCentralClient;
+use App\Services\ImportInterfaceHDevice;
 use App\Services\MovementQuery;
 use App\Services\RfidService;
 use App\Support\Audit;
+use App\Support\AuditLog;
+use App\Support\GoogleMapsLocation;
+use App\Support\HikCentralEventTypes;
 use App\Support\Settings;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -31,6 +43,7 @@ use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 use Livewire\WithPagination;
+use RuntimeException;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Role;
 use Throwable;
@@ -49,12 +62,23 @@ class Workspace extends Component
         'inactive-vehicles' => ['Vehículos inactivos', 'vehicles.manage'],
         'rfid-tags' => ['RFID', 'rfid.manage'],
         'rfid' => ['Asignaciones RFID', 'rfid.manage'],
+        'companies' => ['Empresas', 'settings.manage'],
         'devices' => ['Dispositivos', 'devices.manage'],
         'groups' => ['Grupos', 'integrations.manage'],
         'integrations' => ['HikCentral', 'integrations.manage'],
         'interfaceh' => ['API interfazH', 'integrations.manage'],
         'movements' => ['Movimientos y reportes', 'movements.view'],
-        'audit' => ['Auditoría', 'audit.view'],
+        'audit' => ['Todas las operaciones', 'audit.view'],
+        'audit-logins' => ['Inicios de sesión', 'audit.view'],
+        'audit-people' => ['Personas', 'audit.view'],
+        'audit-vehicles' => ['Vehículos', 'audit.view'],
+        'audit-devices' => ['Dispositivos', 'audit.view'],
+        'audit-companies' => ['Empresas', 'audit.view'],
+        'audit-groups' => ['Grupos', 'audit.view'],
+        'audit-rfid-tags' => ['Tarjetas RFID', 'audit.view'],
+        'audit-rfid' => ['Asignaciones RFID', 'audit.view'],
+        'audit-users' => ['Usuarios', 'audit.view'],
+        'audit-roles' => ['Roles', 'audit.view'],
         'users' => ['Usuarios y roles', 'users.manage'],
         'backups' => ['Respaldos', 'backups.manage'],
         'smtp' => ['Correo SMTP', 'settings.manage'],
@@ -64,8 +88,9 @@ class Workspace extends Component
     public const MENU_GROUPS = [
         'Operativos' => ['dashboard', 'people', 'vehicles', 'rfid-tags', 'rfid', 'movements'],
         'Inactivos' => ['inactive-people', 'inactive-vehicles'],
-        'Administrativos' => ['devices', 'groups', 'integrations', 'interfaceh', 'audit', 'users'],
-        'Configuración' => ['backups', 'smtp', 'timezone'],
+        'Administrativos' => ['companies', 'devices', 'groups', 'users'],
+        'Auditorías' => ['audit', 'audit-logins', 'audit-people', 'audit-vehicles', 'audit-companies', 'audit-devices', 'audit-groups', 'audit-rfid-tags', 'audit-rfid', 'audit-users', 'audit-roles'],
+        'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
     ];
 
     public const MENU_ICONS = [
@@ -76,6 +101,7 @@ class Workspace extends Component
         'inactive-vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M9 10h6',
         'rfid' => 'M12 3 5 6v5c0 4.5 2.9 8.5 7 10 4.1-1.5 7-5.5 7-10V6l-7-3Zm-3 9h6m-3-3v6',
         'rfid-tags' => 'M3 5h18v14H3zM6 9h5m-5 4h3m6-4a4 4 0 0 1 0 6m3-8a7 7 0 0 1 0 10',
+        'companies' => 'M3 21h18M5 21V3h10v18m0-12h4v12M9 7h2m-2 4h2m-2 4h2',
         'devices' => 'M4 4h16v13H4zM8 21h8m-4-4v4m-5-13h8m-8 4h5',
         'groups' => 'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4',
         'movements' => 'M4 19V5m0 14h16M7 15l4-4 3 2 5-6m-3 0h3v3',
@@ -101,6 +127,8 @@ class Workspace extends Component
 
     public string $name = '';
 
+    public string $companyShortName = '';
+
     public string $number = '';
 
     public string $department = '';
@@ -108,6 +136,8 @@ class Workspace extends Component
     public bool $active = true;
 
     public bool $showPersonModal = false;
+
+    public bool $showCompanyModal = false;
 
     public bool $showVehicleModal = false;
 
@@ -192,6 +222,28 @@ class Workspace extends Component
     #[Locked]
     public bool $smtpPasswordSet = false;
 
+    public string $hikcentralUrl = '';
+
+    public string $hikcentralKey = '';
+
+    public string $hikcentralSecret = '';
+
+    public string $hikcentralCaBundle = '';
+
+    public string $hikcentralTlsPin = '';
+
+    public array $hikcentralEventTypes = [];
+
+    public array $hikcentralSync = [];
+
+    public string $hikcentralInactiveGroup = '';
+
+    #[Locked]
+    public bool $hikcentralKeySet = false;
+
+    #[Locked]
+    public bool $hikcentralSecretSet = false;
+
     public string $timezone = 'UTC';
 
     public function mount(string $section = 'dashboard'): void
@@ -205,7 +257,95 @@ class Workspace extends Component
         if ($section === 'smtp') {
             $this->loadSmtp();
         }
+        if ($section === 'integrations') {
+            $this->loadHikcentral();
+            $this->hikcentralSync = HikCentralSync::all()->mapWithKeys(fn (HikCentralSync $sync) => [
+                $sync->resource => ['enabled' => $sync->enabled, 'minutes' => $sync->interval_minutes],
+            ])->all();
+            $this->hikcentralEventTypes = array_map('strval', HikCentralEventTypes::selected());
+        }
         $this->timezone = Settings::timezone();
+    }
+
+    private function loadHikcentral(): void
+    {
+        $defaults = config('hikvision.hikcentral');
+        $saved = Settings::get('hikcentral_url') !== null;
+        $this->hikcentralUrl = Settings::get('hikcentral_url', $defaults['url'] ?? '');
+        $this->hikcentralCaBundle = $saved
+            ? Settings::get('hikcentral_ca_bundle', '')
+            : ($defaults['ca_bundle'] ?? '');
+        $this->hikcentralTlsPin = $saved
+            ? (string) Settings::get('hikcentral_tls_pin', '')
+            : ($defaults['tls_pin'] ?? '');
+        $this->hikcentralInactiveGroup = (string) Settings::get(ApplyGroupStatus::HIKCENTRAL_SETTING, '');
+        $this->hikcentralKey = '';
+        $this->hikcentralSecret = '';
+        $this->hikcentralKeySet = (bool) ($saved ? Settings::get('hikcentral_key') : $defaults['key']);
+        $this->hikcentralSecretSet = (bool) ($saved ? Settings::get('hikcentral_secret') : $defaults['secret']);
+    }
+
+    public function saveHikcentral(): void
+    {
+        Gate::authorize('integrations.manage');
+        Gate::authorize('settings.manage');
+        $current = Settings::hikcentral();
+        $this->hikcentralUrl = rtrim(trim($this->hikcentralUrl), '/');
+        $this->hikcentralCaBundle = trim($this->hikcentralCaBundle);
+        $this->hikcentralTlsPin = trim($this->hikcentralTlsPin);
+        $this->validate([
+            'hikcentralUrl' => ['required', 'url:https', 'max:255'],
+            'hikcentralKey' => [Rule::requiredIf(! $current['key']), 'nullable', 'string', 'max:255', 'regex:/^[\x21-\x7E]+$/'],
+            'hikcentralSecret' => [Rule::requiredIf(! $current['secret']), 'nullable', 'string', 'max:255'],
+            'hikcentralCaBundle' => ['nullable', 'string', 'max:1024'],
+            'hikcentralTlsPin' => ['nullable', 'string', 'regex:'.HikCentralClient::PIN_PATTERN],
+        ]);
+        $parts = parse_url($this->hikcentralUrl);
+        if (isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+            || ($parts['path'] ?? '') !== '') {
+            $this->addError('hikcentralUrl', 'Use solamente https://host y puerto opcional, sin credenciales, ruta ni /artemis.');
+
+            return;
+        }
+        if ($this->hikcentralCaBundle !== '' && (! str_starts_with($this->hikcentralCaBundle, '/')
+            || ! is_file($this->hikcentralCaBundle) || ! is_readable($this->hikcentralCaBundle))) {
+            $this->addError('hikcentralCaBundle', 'Indique la ruta absoluta de un archivo de certificados CA legible en el servidor.');
+
+            return;
+        }
+        DB::transaction(function () use ($current): void {
+            Settings::put([
+                'hikcentral_url' => $this->hikcentralUrl,
+                'hikcentral_key' => Crypt::encryptString($this->hikcentralKey !== '' ? $this->hikcentralKey : $current['key']),
+                'hikcentral_secret' => Crypt::encryptString($this->hikcentralSecret !== '' ? $this->hikcentralSecret : $current['secret']),
+                'hikcentral_ca_bundle' => $this->hikcentralCaBundle !== '' ? $this->hikcentralCaBundle : null,
+                'hikcentral_tls_pin' => $this->hikcentralTlsPin !== '' ? $this->hikcentralTlsPin : null,
+            ]);
+            Audit::record('settings.hikcentral.updated', properties: [
+                'url' => $this->hikcentralUrl,
+                'key_changed' => $this->hikcentralKey !== '',
+                'secret_changed' => $this->hikcentralSecret !== '',
+                'custom_ca' => $this->hikcentralCaBundle !== '',
+                'tls_pin' => $this->hikcentralTlsPin !== '' ? $this->hikcentralTlsPin : null,
+            ]);
+        });
+        $this->loadHikcentral();
+        $this->notify('Configuración de HikCentral guardada. Se usará en las próximas solicitudes de importación.');
+    }
+
+    public function fetchHikcentralPin(): void
+    {
+        Gate::authorize('integrations.manage');
+        Gate::authorize('settings.manage');
+        $this->resetErrorBag('hikcentralTlsPin');
+        try {
+            $this->hikcentralTlsPin = HikCentralClient::serverPin(rtrim(trim($this->hikcentralUrl), '/'));
+        } catch (RuntimeException $exception) {
+            $this->addError('hikcentralTlsPin', $exception->getMessage());
+
+            return;
+        }
+        $this->notify('Huella obtenida. Compruebe que corresponde a su servidor HikCentral y guarde la configuración.');
     }
 
     private function loadSmtp(): void
@@ -305,8 +445,72 @@ class Workspace extends Component
 
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
+    }
+
+    public function createCompany(): void
+    {
+        Gate::authorize('settings.manage');
+        $this->resetForm();
+        $this->showCompanyModal = true;
+    }
+
+    public function editCompany(int $id): void
+    {
+        Gate::authorize('settings.manage');
+        $company = Company::findOrFail($id);
+        $this->resetForm();
+        $this->editingId = $company->id;
+        $this->name = $company->name;
+        $this->companyShortName = $company->short_name;
+        $this->location = $company->location;
+        $this->showCompanyModal = true;
+    }
+
+    public function closeCompanyModal(): void
+    {
+        $this->showCompanyModal = false;
+        $this->resetForm();
+    }
+
+    public function saveCompany(): void
+    {
+        Gate::authorize('settings.manage');
+        $this->name = trim($this->name);
+        $this->companyShortName = trim($this->companyShortName);
+        $this->location = trim($this->location);
+        $values = $this->validate([
+            'name' => 'required|string|max:255',
+            'companyShortName' => 'required|string|max:255',
+            'location' => 'required|string|max:'.GoogleMapsLocation::MAX_URL_LENGTH,
+        ], attributes: ['companyShortName' => 'nombre corto', 'location' => 'ubicación']);
+
+        if (GoogleMapsLocation::url($values['location']) === null) {
+            $this->addError('location', 'Ingrese una dirección, coordenadas válidas o un enlace HTTPS de Google Maps. Si el enlace es demasiado largo, use Compartir → Copiar enlace.');
+
+            return;
+        }
+
+        DB::transaction(function () use ($values): void {
+            $company = $this->editingId === null ? new Company : Company::lockForUpdate()->findOrFail($this->editingId);
+            $company->fill([
+                'name' => $values['name'],
+                'short_name' => $values['companyShortName'],
+                'location' => $values['location'],
+            ])->save();
+        });
+
+        $this->closeCompanyModal();
+        $this->notify('Empresa guardada.');
+    }
+
+    public function deleteCompany(int $id): void
+    {
+        Gate::authorize('settings.manage');
+        DB::transaction(fn () => Company::lockForUpdate()->findOrFail($id)->delete());
+        $this->resetPage();
+        $this->notify('Empresa eliminada.');
     }
 
     public function createPerson(): void
@@ -414,7 +618,7 @@ class Workspace extends Component
         $previousPhotoPath = $vehicle->photo_path;
         $newPhotoPath = $this->vehiclePhoto?->store('vehicles', 'local');
         if ($this->vehiclePhoto && $newPhotoPath === false) {
-            throw new \RuntimeException('No se pudo guardar la fotografía del vehículo.');
+            throw new RuntimeException('No se pudo guardar la fotografía del vehículo.');
         }
         try {
             DB::transaction(function () use ($vehicle, $newPhotoPath) {
@@ -432,13 +636,13 @@ class Workspace extends Component
             });
         } catch (Throwable $exception) {
             if ($newPhotoPath && ! Storage::disk('local')->delete($newPhotoPath)) {
-                throw new \RuntimeException('No se pudo limpiar la fotografía después de fallar el registro del vehículo.', previous: $exception);
+                throw new RuntimeException('No se pudo limpiar la fotografía después de fallar el registro del vehículo.', previous: $exception);
             }
 
             throw $exception;
         }
         if ($newPhotoPath && $previousPhotoPath && ! Storage::disk('local')->delete($previousPhotoPath)) {
-            throw new \RuntimeException('El vehículo se guardó, pero no se pudo eliminar su fotografía anterior.');
+            throw new RuntimeException('El vehículo se guardó, pero no se pudo eliminar su fotografía anterior.');
         }
         $this->resetForm();
         $this->showVehicleModal = false;
@@ -520,6 +724,58 @@ class Workspace extends Component
         $this->writeEnabled = $device->write_enabled;
     }
 
+    public function setReaderDirection(int $id, string $direction): void
+    {
+        Gate::authorize('devices.manage');
+        if (! array_key_exists($direction, DeviceReader::DIRECTIONS)) {
+            $this->addError('readerDirection', 'Seleccione un sentido válido.');
+
+            return;
+        }
+        DB::transaction(function () use ($id, $direction): void {
+            $reader = DeviceReader::with('device')->lockForUpdate()->findOrFail($id);
+            $reader->update(['direction' => $direction]);
+            // Movement direction is derived from the reader, so recorded movements follow the correction.
+            Movement::where('device_reader_id', $reader->id)->update(['direction' => DeviceReader::directionFor($reader->device, $reader)]);
+        });
+        $this->notify('Sentido del lector actualizado.');
+    }
+
+    public function addHikcentralDevice(int $id): void
+    {
+        Gate::authorize('devices.manage');
+        $device = DB::transaction(function () use ($id): ?Device {
+            $entry = HikCentralDevice::lockForUpdate()->findOrFail($id);
+            if ($entry->device_id !== null || $entry->removed_at !== null) {
+                return null;
+            }
+            $device = Device::create([
+                'source' => 'hikcentral',
+                'external_id' => ctype_digit($entry->index_code) ? (int) $entry->index_code : null,
+                'name' => $entry->name,
+                'model' => ImportInterfaceHDevice::modelFromSerial($entry->code) ?? ($entry->treaty_type ?? 'Sin modelo'),
+                'ip_address' => $entry->ip_address,
+                'port' => $entry->port,
+                'serial' => $entry->code,
+                'type' => $entry->treaty_type,
+                'online' => $entry->online,
+                'location' => '',
+                'read_enabled' => false,
+                'write_enabled' => false,
+            ]);
+            $entry->device()->associate($device)->save();
+
+            return $device;
+        });
+        if (! $device) {
+            $this->addError('device', 'El dispositivo ya fue agregado o ya no existe en HikCentral.');
+
+            return;
+        }
+        $this->editDevice($device->id);
+        $this->notify('Dispositivo agregado. Complete la URL ISAPI, credenciales y ubicación antes de habilitar lectura o escritura.');
+    }
+
     public function saveDevice(): void
     {
         Gate::authorize('devices.manage');
@@ -588,12 +844,90 @@ class Workspace extends Component
         $this->notify('Reintento solicitado.');
     }
 
-    public function importPeople(): void
+    public function saveHikcentralSync(): void
     {
         Gate::authorize('integrations.manage');
-        Audit::record('hikcentral.import.requested');
-        ImportHikCentralPeople::dispatch();
-        $this->notify('Importación en cola. No elimina personal ni asignaciones locales. Consulte la auditoría para ver el resultado.');
+        Gate::authorize('settings.manage');
+        $rules = [];
+        $labels = [];
+        foreach (HikCentralSync::RESOURCES as $resource => $label) {
+            $rules["hikcentralSync.$resource.enabled"] = ['required', 'boolean'];
+            $rules["hikcentralSync.$resource.minutes"] = ['required', 'integer', 'between:0,'.HikCentralSync::MAX_INTERVAL];
+            $labels["hikcentralSync.$resource.enabled"] = "habilitar $label";
+            $labels["hikcentralSync.$resource.minutes"] = "frecuencia de $label";
+        }
+        $rules['hikcentralEventTypes'] = ['array'];
+        $rules['hikcentralEventTypes.*'] = ['distinct', Rule::in(array_map('strval', array_keys(HikCentralEventTypes::all())))];
+        $labels['hikcentralEventTypes.*'] = 'tipo de evento';
+        $validated = $this->validate($rules, attributes: $labels)['hikcentralSync'];
+        $types = array_map('intval', $this->hikcentralEventTypes);
+        if ($validated['events']['enabled'] && $types === []) {
+            $this->addError('hikcentralEventTypes', 'Seleccione al menos un tipo de evento para leer.');
+
+            return;
+        }
+        DB::transaction(function () use ($validated, $types): void {
+            $selection = [];
+            foreach ($validated as $resource => $values) {
+                $sync = HikCentralSync::query()->lockForUpdate()->findOrFail($resource);
+                $enabled = (bool) $values['enabled'];
+                $sync->update([
+                    'enabled' => $enabled,
+                    'interval_minutes' => (int) $values['minutes'],
+                    'configured_by' => $resource === 'cards' && $enabled ? auth()->id() : null,
+                    'last_started_at' => $enabled && ! $sync->enabled ? null : $sync->last_started_at,
+                ]);
+                $selection[$resource] = ['enabled' => $sync->enabled, 'minutes' => $sync->interval_minutes];
+            }
+            Settings::put([HikCentralEventTypes::SETTING => json_encode($types)]);
+            Audit::record('settings.hikcentral.sync.updated', properties: $selection + ['event_types' => $types]);
+        });
+        $this->notify('Preferencias de sincronización guardadas.');
+    }
+
+    public function saveHikcentralInactiveGroup(ApplyGroupStatus $status): void
+    {
+        Gate::authorize('integrations.manage');
+        Gate::authorize('settings.manage');
+        $this->validate([
+            'hikcentralInactiveGroup' => ['nullable', 'string', Rule::exists('groups', 'hikcentral_index_code')],
+        ], attributes: ['hikcentralInactiveGroup' => 'grupo de bajas']);
+        $code = $this->hikcentralInactiveGroup;
+        $deactivated = DB::transaction(function () use ($code, $status): int {
+            Settings::put([ApplyGroupStatus::HIKCENTRAL_SETTING => $code !== '' ? $code : null]);
+            $group = $status->hikcentralInactiveGroup();
+            $deactivated = $group ? $status->applyToGroup($group) : 0;
+            Audit::record('settings.hikcentral.inactive_group.updated', $group, [
+                'group' => $group?->name,
+                'hikcentral_index_code' => $group?->hikcentral_index_code,
+                'deactivated' => $deactivated,
+            ]);
+
+            return $deactivated;
+        });
+        $this->notify($code === ''
+            ? 'Grupo de bajas deshabilitado.'
+            : "Grupo de bajas guardado. Personas dadas de baja: $deactivated.");
+    }
+
+    public function syncHikcentralNow(): void
+    {
+        Gate::authorize('integrations.manage');
+        if (! HikCentralSync::enabled()->exists()) {
+            $this->addError('hikcentralSync', 'Habilite al menos un recurso antes de sincronizar.');
+
+            return;
+        }
+        if (! Settings::get('hikcentral_url', config('hikvision.hikcentral.url') ?? '')
+            || ! Settings::get('hikcentral_key', config('hikvision.hikcentral.key') ?? '')
+            || ! Settings::get('hikcentral_secret', config('hikvision.hikcentral.secret') ?? '')) {
+            $this->addError('hikcentralSync', 'Configure la URL, Key y Secret de HikCentral antes de sincronizar.');
+
+            return;
+        }
+        Audit::record('hikcentral.sync.requested');
+        SyncHikCentral::dispatch(manual: true);
+        $this->notify('Sincronización solicitada. Si ya hay otra en curso, vuelva a intentarlo cuando termine. Consulte la auditoría para ver el resultado.');
     }
 
     public function generateInterfaceHToken(): void
@@ -701,24 +1035,90 @@ class Workspace extends Component
         return $this->only(['from', 'to', 'person', 'vehicle', 'device', 'card']);
     }
 
+    private function hikcentralSyncHistory(): Collection
+    {
+        return Activity::inLog('smartgate')->whereIn('description', ['hikcentral.sync.completed', 'hikcentral.sync.failed'])
+            ->latest('id')->limit(20)->get()
+            ->map(function (Activity $attempt): array {
+                $resource = $attempt->getProperty('resource');
+                $failed = $attempt->description === 'hikcentral.sync.failed';
+                $metrics = match ($resource) {
+                    'people' => ['count' => 'Personas procesadas'],
+                    'groups' => ['groups' => 'Grupos procesados', 'linked' => 'Personas vinculadas', 'deactivated' => 'Bajas aplicadas'],
+                    'cards' => ['assigned' => 'Tarjetas asignadas', 'skipped' => 'Omitidas'],
+                    'photos' => ['photos' => 'Fotos guardadas'],
+                    'devices' => ['devices' => 'Dispositivos en HikCentral', 'new' => 'Nuevos', 'pending' => 'Pendientes de agregar'],
+                    'events' => ['events' => 'Eventos nuevos', 'doors' => 'Puertas consultadas', 'rejected' => 'Tipos rechazados por HikCentral'],
+                    default => [],
+                };
+                $details = [];
+                if ($failed) {
+                    $details[] = match ($attempt->getProperty('error_type')) {
+                        'TlsCertificate' => 'No se pudo validar el certificado de HikCentral. Revise el archivo CA o la huella del certificado configurada.',
+                        'ConnectionException' => 'No se pudo conectar con HikCentral.',
+                        'ValidationException' => 'HikCentral devolvió datos que no pasaron la validación.',
+                        default => 'No se pudo completar la sincronización.',
+                    };
+                } else {
+                    foreach ($metrics as $key => $label) {
+                        $value = $attempt->getProperty($key);
+                        if (is_int($value)) {
+                            $details[] = "$label: $value";
+                        }
+                    }
+                }
+
+                return [
+                    'id' => $attempt->id,
+                    'date' => Settings::local($attempt->created_at),
+                    'resource' => HikCentralSync::RESOURCES[$resource] ?? 'No identificado',
+                    'execution' => match ($attempt->getProperty('manual')) {
+                        true => 'Manual',
+                        false => 'Automática',
+                        default => 'No registrada',
+                    },
+                    'state' => $failed ? 'Fallido' : 'Completado',
+                    'details' => $details ?: ['Sin conteos registrados.'],
+                ];
+            });
+    }
+
     public function render()
     {
         Gate::authorize(self::SECTIONS[$this->section][1]);
+        $isAudit = AuditLog::includes($this->section);
         $rows = match ($this->section) {
             'people', 'inactive-people' => Person::with('group')->where('active', $this->section === 'people')->where(fn ($q) => $q->where('name', 'like', '%'.$this->search.'%')->orWhere('employee_number', 'like', '%'.$this->search.'%'))->orderBy('name')->paginate(20),
             'vehicles', 'inactive-vehicles' => Vehicle::where('active', $this->section === 'vehicles')->where('plate', 'like', '%'.$this->search.'%')->orderBy('plate')->paginate(20),
-            'devices' => Device::orderBy('name')->paginate(20),
+            'companies' => Company::query()->when($this->search !== '', fn ($query) => $query->whereAny(['name', 'short_name', 'location'], 'like', '%'.$this->search.'%'))
+                ->orderBy('name')->orderBy('id')->paginate(20),
+            'devices' => Device::withCount('readers')->orderBy('name')->paginate(20),
             'groups' => Group::with('parent')->withCount('people')->where('name', 'like', '%'.$this->search.'%')->orderBy('name')->orderBy('id')->paginate(20),
             'rfid' => RfidAssignment::with(['person', 'vehicle', 'tag'])->latest('id')->paginate(20),
             'rfid-tags' => RfidTag::where('number', 'like', '%'.$this->search.'%')->latest('id')->paginate(20),
             'users' => User::with('roles')->orderBy('name')->paginate(20),
-            'audit' => Activity::with('causer')->latest('id')->paginate(30),
             'movements', 'dashboard' => MovementQuery::build($this->appliedFilters)->paginate(25),
-            default => null,
+            default => $isAudit ? AuditLog::query($this->section)->paginate(30) : null,
         };
 
         return view('livewire.workspace', [
             'rows' => $rows,
+            'isAudit' => $isAudit,
+            'hikcentralGroups' => $this->section === 'integrations'
+                ? Group::whereNotNull('hikcentral_index_code')->orderBy('name')->get(['id', 'name', 'hikcentral_index_code'])
+                : collect(),
+            'hikcentralDevices' => $this->section === 'devices' && Gate::allows('devices.manage')
+                ? HikCentralDevice::whereNull('device_id')->whereNull('removed_at')->orderBy('name')->get()
+                : collect(),
+            'deviceReaders' => $this->section === 'devices' && Gate::allows('devices.manage')
+                ? DeviceReader::with('device')->join('devices', 'devices.id', '=', 'device_readers.device_id')
+                    ->orderBy('devices.name')->orderBy('device_readers.door_name')->orderBy('device_readers.external_id')->select('device_readers.*')->get()
+                : collect(),
+            'tagMovements' => $this->section === 'dashboard'
+                ? Movement::with(['vehicle', 'person', 'device', 'reader'])->whereNotNull('card_number')->latest('occurred_at')->latest('id')->limit(20)->get()
+                : collect(),
+            'hikcentralSyncStatus' => $this->section === 'integrations' ? HikCentralSync::all()->keyBy('resource') : collect(),
+            'hikcentralSyncHistory' => $this->section === 'integrations' ? $this->hikcentralSyncHistory() : collect(),
             'rfidTags' => $this->section === 'rfid' ? RfidTag::orderBy('number')->get() : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),

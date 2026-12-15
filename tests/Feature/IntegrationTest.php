@@ -9,7 +9,11 @@ use App\Services\HikCentralClient;
 use App\Services\ImportPeople;
 use App\Services\IsapiClient;
 use App\Services\RecordMovement;
+use App\Support\Settings;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use Spatie\Activitylog\Models\Activity;
@@ -45,6 +49,40 @@ class IntegrationTest extends TestCase
     {
         Http::fake(['*' => Http::response(['code' => 'error', 'data' => []])]);
         $this->expectException(\RuntimeException::class);
+        app(HikCentralClient::class)->post('/test', []);
+    }
+
+    public function test_hikcentral_client_uses_current_saved_settings_instead_of_environment(): void
+    {
+        Http::fake(['*' => Http::response(['code' => '0', 'data' => ['total' => 0, 'list' => []]])]);
+        $client = app(HikCentralClient::class);
+        $client->post('/test', []);
+        Settings::put([
+            'hikcentral_url' => 'https://saved.example:8443',
+            'hikcentral_key' => Crypt::encryptString('saved-key'),
+            'hikcentral_secret' => Crypt::encryptString('saved-secret'),
+            'hikcentral_ca_bundle' => null,
+        ]);
+        $client->post('/test', []);
+        $canonical = "POST\n*/*\napplication/json\nx-ca-key:saved-key\n/artemis/test";
+        Http::assertSent(fn ($request) => $request->url() === 'https://saved.example:8443/artemis/test'
+            && $request->hasHeader('x-ca-key', 'saved-key')
+            && $request->hasHeader('x-ca-signature', base64_encode(hash_hmac('sha256', $canonical, 'saved-secret', true))));
+
+        DB::table('settings')->where('key', 'hikcentral_url')
+            ->update(['value' => 'https://updated.example']);
+        $client->post('/test', []);
+        Http::assertSent(fn ($request) => $request->url() === 'https://updated.example/artemis/test');
+    }
+
+    public function test_hikcentral_client_does_not_fall_back_when_saved_secret_is_corrupt(): void
+    {
+        Settings::put([
+            'hikcentral_url' => 'https://saved.example',
+            'hikcentral_key' => Crypt::encryptString('saved-key'),
+            'hikcentral_secret' => 'invalid-encrypted-value',
+        ]);
+        $this->expectException(DecryptException::class);
         app(HikCentralClient::class)->post('/test', []);
     }
 

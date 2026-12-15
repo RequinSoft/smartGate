@@ -14,9 +14,10 @@ use Illuminate\Validation\ValidationException;
 
 class RfidService
 {
-    public function assign(string $number, int $personId, ?int $vehicleId, array $deviceIds, User $actor): RfidAssignment
+    /** @param array{id: string, code: string}|null $expectedHikcentralIdentity */
+    public function assign(string $number, int $personId, ?int $vehicleId, array $deviceIds, User $actor, ?array $expectedHikcentralIdentity = null): RfidAssignment
     {
-        return DB::transaction(function () use ($number, $personId, $vehicleId, $deviceIds, $actor) {
+        return DB::transaction(function () use ($number, $personId, $vehicleId, $deviceIds, $actor, $expectedHikcentralIdentity) {
             RfidTag::firstOrCreate(['number' => $number]);
             $tag = RfidTag::where('number', $number)->lockForUpdate()->firstOrFail();
             $person = Person::lockForUpdate()->findOrFail($personId);
@@ -25,6 +26,13 @@ class RfidService
             }
             if (RfidAssignment::where('active_tag_id', $tag->id)->exists()) {
                 throw ValidationException::withMessages(['number' => 'El RFID ya tiene una asignación activa.']);
+            }
+            if ($expectedHikcentralIdentity !== null && (
+                $person->hikcentral_id !== $expectedHikcentralIdentity['id']
+                || $person->employee_number !== $expectedHikcentralIdentity['code']
+                || $person->assignments()->where('rfid_tag_id', $tag->id)->exists()
+            )) {
+                throw ValidationException::withMessages(['number' => 'La identidad de HikCentral cambió o ya existe historial de la tarjeta con esta persona.']);
             }
             $history = RfidAssignment::where('rfid_tag_id', $tag->id)->pluck('id');
             if (Provisioning::whereIn('rfid_assignment_id', $history)->where('operation', 'delete')->where('status', '!=', 'applied')->exists()) {

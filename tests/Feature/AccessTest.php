@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Livewire\Workspace;
+use App\Models\Company;
+use App\Models\Group;
 use App\Models\Person;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Support\Audit;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -57,6 +60,88 @@ class AccessTest extends TestCase
         $this->get('/reports/movements.csv?from=2026-10-01&to=2026-10-15')->assertForbidden();
     }
 
+    public function test_administrator_can_create_search_edit_and_delete_companies(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->actingAs($admin)->get('/companies')->assertOk()->assertSee('Añadir empresa');
+        Company::create(['name' => 'Almacenes Unidos', 'short_name' => 'AU', 'location' => 'Puebla']);
+
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'companies'])
+            ->call('createCompany')
+            ->set('name', '   ')
+            ->call('saveCompany')->assertHasErrors(['name', 'companyShortName', 'location'])
+            ->set('name', ' Corporativo del Pacífico ')->set('companyShortName', 'CDP')->set('location', 'Guadalajara')
+            ->call('saveCompany')->assertHasNoErrors()->assertSet('showCompanyModal', false);
+
+        $company = Company::where('short_name', 'CDP')->firstOrFail();
+        $this->assertSame('Corporativo del Pacífico', $company->name);
+        foreach (['Pacífico', 'CDP', 'Guadalajara'] as $term) {
+            $component->set('search', $term)->assertSee('Corporativo del Pacífico')->assertDontSee('Almacenes Unidos');
+        }
+
+        $component->set('search', '')
+            ->call('editCompany', $company->id)->assertSet('companyShortName', 'CDP')->assertSet('location', 'Guadalajara')
+            ->set('location', 'Zapopan')->call('saveCompany')->assertHasNoErrors()->assertSee('Zapopan')
+            ->call('deleteCompany', $company->id)->assertDontSee('Corporativo del Pacífico');
+
+        $this->assertModelMissing($company);
+        $events = Activity::forSubject($company)->oldest('id')->get();
+        $this->assertSame(['created', 'updated', 'deleted'], $events->pluck('description')->all());
+        $this->assertSame('Guadalajara', $events[1]->getProperty('before.location'));
+        $this->assertSame('Zapopan', $events[2]->getProperty('before.location'));
+        $this->get('/audit-companies')->assertOk()->assertSee('Corporativo del Pacífico')->assertSee('>Baja<', false);
+    }
+
+    public function test_auditor_can_view_company_history_but_cannot_modify_the_catalog(): void
+    {
+        $company = Company::create(['name' => 'Empresa local', 'short_name' => 'EL', 'location' => 'Mérida']);
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        $this->actingAs($auditor)->get('/audit-companies')->assertOk()->assertSee('Empresa local');
+        $this->get('/companies')->assertForbidden();
+        Livewire::actingAs($auditor)->test(Workspace::class, ['section' => 'audit-companies'])
+            ->call('saveCompany')->assertForbidden();
+        Livewire::actingAs($auditor)->test(Workspace::class, ['section' => 'audit-companies'])
+            ->call('deleteCompany', $company->id)->assertForbidden();
+        $this->assertModelExists($company);
+    }
+
+    public function test_company_addresses_and_coordinates_open_the_matching_google_maps_search(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        Company::create(['name' => 'Sucursal Norte', 'short_name' => 'Norte', 'location' => 'Av. México #10, Centro & Norte']);
+        Company::create(['name' => 'Sucursal Centro', 'short_name' => 'Centro', 'location' => '19.4326, -99.1332']);
+
+        $this->actingAs($admin)->get('/companies')->assertOk()
+            ->assertSee('Av. México #10, Centro & Norte')
+            ->assertSeeHtml('href="https://www.google.com/maps/search/?api=1&amp;query=Av.%20M%C3%A9xico%20%2310%2C%20Centro%20%26%20Norte"')
+            ->assertSeeHtml('href="https://www.google.com/maps/search/?api=1&amp;query=19.4326%2C-99.1332"')
+            ->assertSee('Ver en Google Maps');
+    }
+
+    public function test_company_location_accepts_google_maps_links_but_rejects_other_urls_and_invalid_coordinates(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $shortLink = 'https://maps.app.goo.gl/Example123';
+        $longLink = 'https://www.google.com/maps/place/Example/data='.str_repeat('!1m2', 80);
+
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'companies'])
+            ->call('createCompany')
+            ->set('name', 'Sucursal de prueba')->set('companyShortName', 'Prueba')
+            ->set('location', 'https://example.test/maps')->call('saveCompany')->assertHasErrors('location')
+            ->set('location', '91, -99')->call('saveCompany')->assertHasErrors('location');
+        $this->assertDatabaseCount('companies', 0);
+
+        $component->set('location', $shortLink)->call('saveCompany')->assertHasNoErrors();
+        $company = Company::firstOrFail();
+        $this->assertSame($shortLink, $company->location);
+        $this->get('/companies')->assertSeeHtml('href="'.$shortLink.'"');
+
+        $component->call('editCompany', $company->id)->set('location', $longLink)
+            ->call('saveCompany')->assertHasNoErrors();
+        $this->assertSame($longLink, $company->fresh()->location);
+        $this->get('/companies')->assertSeeHtml('href="'.$longLink.'"');
+    }
+
     public function test_login_and_logout_are_audited_without_passwords(): void
     {
         $user = User::factory()->create(['password' => 'a-secure-password'])->assignRole('Administrador');
@@ -74,6 +159,67 @@ class AccessTest extends TestCase
             $this->post('/login', ['email' => 'wrong@example.com', 'password' => 'incorrect'])->assertSessionHasErrors('email');
         }
         $this->assertSame(5, Activity::where('description', 'auth.failed')->count());
+    }
+
+    public function test_audit_menu_and_views_require_audit_permission(): void
+    {
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        $response = $this->actingAs($auditor)->get('/audit-logins')->assertOk()
+            ->assertSeeInOrder(['Auditorías', 'Todas las operaciones', 'Inicios de sesión', 'Tarjetas RFID', 'Roles']);
+        $this->assertMatchesRegularExpression('~href="[^"]*/audit-logins"\s+class="selected"\s+aria-current="page"~', $response->getContent());
+        $this->get('/audit-roles')->assertOk();
+        $this->get('/audit-devices')->assertOk();
+
+        $operator = User::factory()->create()->assignRole('Operador');
+        $this->actingAs($operator)->get('/dashboard')->assertOk()->assertDontSee('Auditorías');
+        $this->get('/audit')->assertForbidden();
+        $this->get('/audit-logins')->assertForbidden();
+        $this->get('/audit-people')->assertForbidden();
+        $this->get('/audit-roles')->assertForbidden();
+    }
+
+    public function test_login_and_catalog_audits_show_only_their_own_history(): void
+    {
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        $person = Person::create(['name' => 'Persona archivada', 'employee_number' => 'P-100', 'active' => true]);
+        $person->update(['active' => false]);
+        $person->update(['active' => true]);
+        Group::create(['name' => 'Organización de prueba', 'source' => 'interfaceh', 'external_id' => 54]);
+        Audit::record('auth.login', $auditor);
+        Audit::record('auth.logout', $auditor);
+        Audit::record('auth.failed', properties: ['email' => 'failed-login@example.com']);
+        Audit::record('backup.requested');
+
+        $this->actingAs($auditor)->get('/audit-logins')->assertOk()
+            ->assertSee('auth.login')->assertSee('auth.logout')->assertSee('Intento fallido')
+            ->assertSee('failed-login@example.com')->assertDontSee('Persona archivada')->assertDontSee('backup.requested');
+        $this->get('/audit-people')->assertOk()
+            ->assertSee('Persona archivada')->assertSee('>Alta<', false)->assertSee('>Baja<', false)->assertSee('>Reactivación<', false)
+            ->assertDontSee('Organización de prueba')->assertDontSee('failed-login@example.com');
+        $this->get('/audit-groups')->assertOk()
+            ->assertSee('Organización de prueba')->assertDontSee('Persona archivada');
+        $this->get('/audit-users')->assertOk()->assertDontSee('auth.login')->assertDontSee('auth.logout');
+        $this->get('/audit')->assertOk()
+            ->assertSee('backup.requested')->assertSee('failed-login@example.com')->assertSee('Persona archivada');
+    }
+
+    public function test_role_audit_reuses_user_history_but_excludes_edits_without_role_changes(): void
+    {
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        Audit::record('user.saved', $auditor, ['before' => null, 'after' => ['role' => 'Auditor', 'name' => 'Alta de rol']]);
+        Audit::record('user.saved', $auditor, [
+            'before' => ['roles' => ['Operador']],
+            'after' => ['role' => 'Auditor', 'name' => 'Cambio de permisos'],
+        ]);
+        Audit::record('user.saved', $auditor, [
+            'before' => ['roles' => ['Auditor']],
+            'after' => ['role' => 'Auditor', 'name' => 'Solo cambia el nombre'],
+        ]);
+
+        $this->actingAs($auditor)->get('/audit-roles')->assertOk()
+            ->assertSee('Asignación de rol')->assertSee('Alta de rol')
+            ->assertSee('Cambio de rol')->assertSee('Cambio de permisos')->assertDontSee('Solo cambia el nombre');
+        $this->get('/audit-users')->assertOk()->assertSee('Solo cambia el nombre');
     }
 
     public function test_person_vehicle_user_and_device_forms_persist_and_audit(): void

@@ -6,7 +6,9 @@ Aplicación Laravel 13, Livewire 4 y MySQL/MariaDB para administrar RFID y consu
 
 - Autenticación sin registro público, limitación de intentos y usuarios con roles Administrador, Operador y Auditor.
 - Personal local e importación paginada desde HikCentral Professional 3.0.0.
-- Administrativos > Grupos permite consultar y buscar los grupos recibidos de interfazH, con su grupo padre, origen, ID externo y número de personas asignadas directamente.
+- **Administrativos > Empresas** permite crear, editar y eliminar empresas, además de buscarlas por nombre, nombre corto o ubicación. Requiere `settings.manage`. Las altas, cambios y bajas se consultan en **Auditorías > Empresas**.
+- La ubicación de una empresa admite una dirección, coordenadas en formato `latitud, longitud` o un enlace HTTPS de Google Maps (incluido el enlace corto de **Compartir**). **Ver en Google Maps** abre la ubicación en una pestaña nueva, sin requerir una clave de API.
+- Administrativos > Grupos permite consultar y buscar los grupos recibidos de interfazH y HikCentral, con su grupo padre, origen, ID externo y número de personas asignadas directamente.
 - Vehículos con placa, marca, modelo, versión, color y fotografía opcional (con imagen predeterminada), tarjetas decimales conservadas como texto y asignaciones históricas persona/vehículo.
 - Los enlaces Personal y Vehículos del bloque Operativos muestran solo registros activos. El bloque Inactivos contiene Personal inactivo y Vehículos inactivos, con los mismos permisos y edición para reactivarlos. El estado de un vehículo se cambia desde su formulario; los vehículos existentes se conservan activos al actualizar.
 - El dashboard cuenta únicamente personal y vehículos activos; conserva los movimientos históricos de todos los registros.
@@ -15,12 +17,24 @@ Aplicación Laravel 13, Livewire 4 y MySQL/MariaDB para administrar RFID y consu
 - En Operativos, RFID permite registrar tarjetas sin asignarlas mediante un botón y modal. Asignaciones RFID mantiene el historial, revocaciones y confirmaciones; su botón Añadir asignación abre un modal para seleccionar un RFID previamente registrado, una persona y opcionalmente un vehículo y dispositivos.
 - Consulta incremental de eventos ISAPI, deduplicación y cursor actualizado solo al completar todas las páginas.
 - Seguimiento por persona, vehículo, dispositivo, RFID y fechas; exportación CSV auditada.
-- Auditoría de cambios, autenticación, importación, envío, revocación, lectura, exportación y respaldos.
+- El menú **Auditorías** separa inicios y cierres de sesión (incluidos intentos fallidos) de las altas, bajas y cambios registrados por catálogo: personas, vehículos, dispositivos, grupos, tarjetas RFID, asignaciones, usuarios y roles. **Roles** incluye cambios de asignación a usuarios. **Todas las operaciones** conserva la bitácora completa, incluidas importaciones, lecturas, exportaciones y respaldos. Solo se puede consultar con `audit.view`.
 - ZIP cifrados de base de datos y archivos privados, programación de limpieza y monitoreo.
 
 ## Requisitos e instalación
 
 PHP 8.4 o superior para las dependencias fijadas (validado con PHP 8.5), Composer 2, Node compatible con Vite 8 (22.12+), MySQL 8 o MariaDB compatible. Extensiones PHP habituales de Laravel, PDO MySQL, cURL, mbstring, XML, ZIP y fileinfo. `mysqldump` debe estar disponible para los respaldos.
+
+### Instalador para un servidor nuevo
+
+[deploy/install.sh](deploy/install.sh) prepara un servidor Ubuntu desde cero y puede volver a ejecutarse para actualizar. Valida requisitos, crea o completa `.env` (incluye `APP_KEY` y `BACKUP_ARCHIVE_PASSWORD`), instala dependencias, compila los estilos, ajusta permisos de `storage/` y `bootstrap/cache/`, migra, crea el administrador y configura Apache y Supervisor (worker y programador).
+
+```bash
+sudo deploy/install.sh --create-db --admin-email admin@su-dominio.com --domain smartgate.su-dominio.com
+```
+
+Opciones principales: `--dir`, `--repo`, `--branch`, `--web-user`, `--db-host/--db-name/--db-user/--db-password`, `--https`, `--install-packages`, `--skip-apache` y `--skip-supervisor`. Ejecute `deploy/install.sh --help` para la lista completa.
+
+### Instalación manual
 
 ```bash
 composer install
@@ -40,6 +54,8 @@ php artisan smartgate:admin admin@su-dominio.com --name="Administrador"
 El comando solicita una contraseña de al menos 12 caracteres; no existen contraseñas predeterminadas. La semilla crea roles y permisos, no usuarios de demostración. Mantenga `.env` y `APP_KEY` fuera del control de versiones.
 
 Para desarrollo: `php artisan serve`. En producción sirva únicamente `public/` mediante HTTPS, use `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true` y configure el correo. No publique el directorio raíz ni el almacenamiento de respaldos.
+
+El inicio de sesión y el panel comparten la paleta azul marino y beige definida en [app.css](resources/css/app.css). Después de modificarla, regenere los estilos con `npm run build`.
 
 El usuario del servidor web y el de los workers necesitan escritura en `storage/` y `bootstrap/cache/`. Las fotografías de vehículos se guardan en el almacenamiento privado y solo las sirve la aplicación a usuarios con permiso para gestionar vehículos. Use un grupo compartido y permisos adecuados, no permisos globales `777`. Si ejecuta Artisan con otro usuario, asegure que los logs creados por ambos sigan siendo escribibles.
 
@@ -71,15 +87,19 @@ php artisan queue:work --sleep=3 --tries=3 --timeout=1800
 * * * * * cd /ruta/smartGate && php artisan schedule:run >> /var/log/smartgate-scheduler.log 2>&1
 ```
 
+Como alternativa a configurar el worker y cron por separado, use [el ejemplo de Supervisor](deploy/supervisor/smartgate.conf). Ajuste la ruta y el usuario según su instalación. Si usa el programador de Supervisor, no configure también el cron de SmartGate.
+
 `DB_QUEUE_RETRY_AFTER` debe ser mayor que el timeout máximo (predeterminado: 1860 segundos). Al desplegar cambios ejecute `php artisan queue:restart`. Los estados `pending`, `applied`, `failed` y `cancelled` son distintos: **una solicitud en cola no significa éxito remoto**.
 
 Revise `php artisan queue:failed`, la pantalla de auditoría, el error del equipo y los logs privados. El botón Reintentar vuelve a encolar una operación RFID fallida. Para trabajos fallidos de lectura/importación use `php artisan queue:retry ID` después de resolver la causa. No ejecute simultáneamente reintentos masivos y correcciones manuales en equipos.
 
 ## HikCentral Professional 3.0.0
 
-Referencia de implementación: [RequinSoft/interfazH](https://github.com/RequinSoft/interfazH), firma Artemis y consulta de personal. No se ha probado contra un servidor HikCentral real en este entorno.
+Referencia de implementación: [RequinSoft/interfazH](https://github.com/RequinSoft/interfazH), firma Artemis y consultas de personal, grupos, tarjetas y fotos. La sincronización de personas, grupos, fotos y dispositivos se verificó contra el servidor HikCentral real. No se usa usuario Artemis (`userId`).
 
-Configure:
+En **Configuración > HikCentral**, un usuario con los permisos `integrations.manage` y `settings.manage` puede guardar la URL HTTPS, Key (AppKey), Secret (AppSecret) y la ruta opcional del archivo CA. La Key y el Secret se guardan cifrados, nunca se recuperan en el formulario ni se incluyen en la auditoría; deje sus campos vacíos para conservarlos. El archivo CA debe ser legible por el servidor web y los workers. Vaciar esa ruta restaura los certificados de confianza del sistema, sin desactivar TLS.
+
+Los ajustes del panel tienen prioridad y se consultan en las solicitudes de importación, también desde la cola o el comando. Si aún no se han guardado ajustes, se usan las variables del servidor:
 
 ```dotenv
 HIKCENTRAL_URL=https://hikcentral.interno:443
@@ -90,17 +110,53 @@ HIKCENTRAL_CA_BUNDLE=/ruta/ca-interna.pem
 
 `HIKCENTRAL_URL` es el origen del servidor, **sin `/artemis`**. La aplicación agrega `/artemis/api/resource/v1/person/personList`. Usa POST JSON y firma HMAC-SHA256/Base64 con `x-ca-key`. La validación TLS permanece activa y no se siguen redirecciones.
 
-Desde HikCentral puede solicitar la importación en la interfaz o ejecutarla sin cola:
+En **Configuración > HikCentral > Sincronización de HikCentral**, marque los recursos y guarde su frecuencia individual en minutos (entre 1 y 10 080; 0 = solo manual). De forma predeterminada solo está habilitado **Personas**, en modo manual. **Sincronizar ahora** pone en cola los recursos habilitados según las preferencias guardadas. Para la ejecución automática se necesitan el scheduler y un worker de colas; el intervalo se mide entre inicios de cada recurso, aunque un intento falle. Los resultados por recurso se registran en la auditoría.
+
+| Recurso | Qué hace |
+|---|---|
+| Personas | Crea o actualiza el personal. Conserva los estados locales; no confunde `personId` con `personCode`. |
+| Grupos | Importa el catálogo de organizaciones y su jerarquía. Vincula a las personas ya importadas sin reemplazar grupos de interfazH ni cambiar estados de baja. |
+| Tarjetas | Lee las tarjetas ligadas a cada persona en HikCentral (`person/personCode/personInfo`, sin `userId`). Registra y asigna localmente RFID decimales a personas activas ya vinculadas con HikCentral, preservando ceros iniciales. Omite conflictos y no repone asignaciones revocadas de la misma persona ni envía nada a dispositivos. |
+| Eventos | Lee eventos de acceso (`/api/acs/v1/door/events`) solo de las puertas de **dispositivos agregados al sistema** y de los tipos marcados en **Tipos de evento a leer**. Los registra en Movimientos con su nombre de tipo, sin duplicados. |
+| Fotos | Descarga retratos JPEG o PNG de hasta 5 MB de personas ya vinculadas. Los guarda en almacenamiento privado y se consultan en la columna Foto de Personal, con el permiso `people.manage`. |
+
+En **Últimos intentos de sincronización** se pueden consultar los 20 resultados registrados más recientes, con fecha, recurso, ejecución manual o automática, estado y conteos disponibles. Use **Actualizar historial** después de solicitar una sincronización.
+
+La sincronización no elimina registros ausentes. Si un recurso falla, los demás recursos habilitados y pendientes siguen su curso; las filas ya guardadas no se revierten.
+
+### Eventos de HikCentral
+
+Cada lectura continúa desde la última con 15 minutos de traslape para no perder eventos tardíos. La primera lectura toma el último día y, tras una interrupción, se recuperan como máximo 7 días. Si no hay dispositivos agregados no se consulta nada. La persona se vincula por su ID de HikCentral y la dirección se toma de la configuración del dispositivo. La URI de la fotografía del evento no se guarda. Si HikCentral rechaza un tipo de evento (`eventType parameter error`), ese tipo se omite y el historial lo indica como **Tipos rechazados por HikCentral**; los demás se siguen leyendo.
+
+### Lectores y sentido de paso
+
+Un dispositivo puede tener varios lectores (por ejemplo, uno de entrada y otro de salida en la misma puerta). SmartGate los detecta automáticamente con los eventos recibidos: en HikCentral por `readerIndexCode` y `readerName` (su API no permite listarlos) y en ISAPI por `cardReaderNo`. En **Dispositivos › Lectores** se define el sentido de cada uno; al detectarse se propone a partir del nombre («Entrada», «Salida»). Si un lector queda «No determinado» se usa el sentido del dispositivo. Al cambiar el sentido de un lector se corrigen los movimientos ya registrados de ese lector. Los cambios de sentido se auditan en Auditorías › Dispositivos.
+
+El **Panel** muestra los últimos 20 movimientos con tag: fecha y hora, vehículo (ligado al tag en Asignaciones RFID a la fecha del evento), tag y movimiento. Los eventos de HikCentral de acceso concedido se muestran como «Entró» o «Salió» y los denegados como «Entrada denegada» o «Salida denegada»; en ISAPI se indica solo «Entrada» o «Salida». La tabla se actualiza cada 30 segundos.
+
+### Dispositivos de HikCentral
+
+La sincronización de **Dispositivos** (`acsDevice/acsDeviceList`) solo actualiza un catálogo; no registra equipos en el sistema. En **Dispositivos › Disponibles en HikCentral** un administrador agrega manualmente cada equipo y después captura su URL ISAPI, credenciales y ubicación. Las sincronizaciones posteriores actualizan IP, puerto, serie y estado de los equipos agregados, pero conservan su nombre y configuración local. Los equipos pendientes que desaparecen de HikCentral se retiran del catálogo.
+
+También puede importar solo personas, cuando están habilitadas, sin cola:
 
 ```bash
 php artisan smartgate:import-people
 ```
 
-El contrato esperado es `code: "0"` y `data: { total, list }`, con `personId`, `personCode`, `personName` y opcionalmente `orgIndexCode`. **personId y personCode no se consideran equivalentes**. Si su instalación no devuelve `personId`, no se inventa: ajuste el adaptador con una respuesta documentada y una prueba. Los conflictos detienen la importación; las filas previamente procesadas permanecen guardadas y la operación es repetible. No borra ausentes, no reactiva inactivos, no importa tarjetas y no altera asignaciones locales.
+Las listas de Artemis esperan `code: "0"` y `data: { total, list }`. El detalle por código de persona obtiene `cards[].cardNo`; las fotos se solicitan al mismo servidor Artemis con `personId` y `picUri`, sin seguir la URI como URL.
+
+Si las solicitudes permanecen en cola sin resultados, confirme que esté activo el worker de **SmartGate**, no solo el de otra aplicación. Si el historial indica un error de certificado, instale en HikCentral un certificado cuyo SAN coincida con el host de la URL. Para una CA interna, guarde su cadena PEM de confianza en el campo **Archivo de certificados CA**. La copia del certificado no sustituye la comprobación del nombre del host.
+
+HikCentral suele presentar un certificado autofirmado emitido para `127.0.0.1`. En lugar de desactivar la verificación como TGuard, use **Obtener huella** y guarde la configuración: SmartGate fija la llave pública (`sha256//...`, también `HIKCENTRAL_TLS_PIN`) y aborta antes de enviar la solicitud firmada si el servidor presenta otra llave. Si HikCentral renueva su certificado, vuelva a obtener la huella.
+
+### Grupo de bajas
+
+En **Configuración > HikCentral > Grupo de bajas**, elija un grupo sincronizado de HikCentral. Al guardar y en cada sincronización de grupos, las personas de ese grupo o de sus subgrupos quedan inactivas en SmartGate, sus RFID activos se revocan y se solicita su baja en los equipos donde se habían enviado. Si una persona sale del grupo, se reactiva, pero sus tarjetas no se reasignan automáticamente.
 
 ## Recepción de datos de interfazH
 
-SmartGate expone una API para recibir los recursos que envía interfazH. En SmartGate, abra **API interfazH** en el bloque administrativo y genere un token; cópielo en ese momento y configúrelo como token de conexión SmartGate en interfazH. SmartGate almacena únicamente el hash, por lo que no se puede volver a consultar: genere uno nuevo para rotarlo. Puede revocarlo desde la misma pantalla. Use HTTPS fuera del entorno local y mantenga el secreto fuera del repositorio. Si no hay un token activo, la API responde `503`.
+SmartGate expone una API para recibir los recursos que envía interfazH. En SmartGate, abra **Configuración > API interfazH** y genere un token; cópielo en ese momento y configúrelo como token de conexión SmartGate en interfazH. SmartGate almacena únicamente el hash, por lo que no se puede volver a consultar: genere uno nuevo para rotarlo. Puede revocarlo desde la misma pantalla. Use HTTPS fuera del entorno local y mantenga el secreto fuera del repositorio. Si no hay un token activo, la API responde `503`.
 
 | Método y ruta | Función |
 |---|---|

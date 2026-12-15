@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Device;
+use App\Models\DeviceReader;
 use App\Models\Movement;
 use App\Models\Person;
 use App\Models\RfidAssignment;
@@ -11,6 +12,8 @@ use Illuminate\Support\Facades\Validator;
 
 class RecordMovement
 {
+    public function __construct(private readonly DeviceReaders $readers) {}
+
     public function record(Device $device, array $row): Movement
     {
         Validator::make($row, [
@@ -20,8 +23,10 @@ class RecordMovement
             'minor' => 'required|integer',
             'cardNo' => 'nullable|string|max:32',
             'employeeNoString' => 'nullable|string|max:32',
+            'cardReaderNo' => 'nullable|integer|min:0',
         ])->validate();
         $time = CarbonImmutable::parse($row['time'])->utc();
+        $reader = isset($row['cardReaderNo']) ? $this->readers->seen($device, (string) $row['cardReaderNo'], $time) : null;
         $card = $row['cardNo'] ?? null;
         $assignment = $card ? RfidAssignment::whereHas('tag', fn ($q) => $q->where('number', $card))
             ->where('assigned_at', '<=', $time)
@@ -37,10 +42,10 @@ class RecordMovement
             // A serial can be reused after reset; include the event timestamp.
             'external_id' => $row['serialNo'].'@'.$time->toIso8601String(),
         ], [
-            'rfid_assignment_id' => $assignment?->id, 'person_id' => $personId,
+            'device_reader_id' => $reader?->id, 'rfid_assignment_id' => $assignment?->id, 'person_id' => $personId,
             'vehicle_id' => $assignment?->vehicle_id, 'card_number' => $card,
             'employee_number' => $row['employeeNoString'] ?? null,
-            'event_type' => $row['major'].':'.$row['minor'], 'direction' => $device->direction,
+            'event_type' => $row['major'].':'.$row['minor'], 'direction' => DeviceReader::directionFor($device, $reader),
             'location' => $device->location, 'occurred_at' => $time, 'received_at' => now(),
             'payload' => $row,
         ]);

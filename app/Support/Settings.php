@@ -7,6 +7,7 @@ use DateTimeInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 class Settings
@@ -78,6 +79,30 @@ class Settings
         } catch (Throwable) {
             return null;
         }
+    }
+
+    public static function hikcentral(): array
+    {
+        $values = DB::table('settings')->whereIn('key', [
+            'hikcentral_url', 'hikcentral_key', 'hikcentral_secret', 'hikcentral_ca_bundle', 'hikcentral_tls_pin',
+        ])->pluck('value', 'key')->all();
+        $defaults = config('hikvision.hikcentral');
+        $url = $values['hikcentral_url'] ?? null;
+        if ($url === null) {
+            return $defaults;
+        }
+        if (empty($values['hikcentral_key']) || empty($values['hikcentral_secret'])) {
+            throw new RuntimeException('La configuración guardada de HikCentral está incompleta. Revise la Key y el Secret.');
+        }
+
+        return [
+            ...$defaults,
+            'url' => $url,
+            'key' => Crypt::decryptString($values['hikcentral_key']),
+            'secret' => Crypt::decryptString($values['hikcentral_secret']),
+            'ca_bundle' => $values['hikcentral_ca_bundle'] ?? null,
+            'tls_pin' => $values['hikcentral_tls_pin'] ?? null,
+        ];
     }
 
     public static function applyRuntimeConfig(): void

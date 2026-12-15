@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Jobs\ProvisionRfid;
+use App\Livewire\Workspace;
 use App\Models\Device;
+use App\Models\Movement;
 use App\Models\Person;
 use App\Models\Provisioning;
 use App\Models\User;
@@ -16,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class RfidTest extends TestCase
@@ -116,6 +119,28 @@ class RfidTest extends TestCase
         $this->assertSame($this->person->id, $first->person_id);
         $this->assertSame($vehicle->id, $first->vehicle_id);
         $this->assertDatabaseCount('movements', 1);
+    }
+
+    public function test_readers_define_direction_and_dashboard_shows_vehicle_tag_and_passage(): void
+    {
+        $vehicle = Vehicle::create(['plate' => 'XYZ-987', 'description' => 'Pickup', 'brand' => 'Nissan', 'model' => 'NP300', 'color' => 'Blanco']);
+        app(RfidService::class)->assign('000123', $this->person->id, $vehicle->id, [], $this->actor);
+        $recorder = app(RecordMovement::class);
+        $entry = $recorder->record($this->device, ['serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '000123', 'cardReaderNo' => 1]);
+        $exit = $recorder->record($this->device, ['serialNo' => 2, 'time' => now()->addSeconds(2)->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '000123', 'cardReaderNo' => 2]);
+        $this->assertSame(2, $this->device->readers()->count());
+        $this->assertSame(['entry', 'entry'], [$entry->direction, $exit->direction]);
+
+        Livewire::test(Workspace::class, ['section' => 'devices'])
+            ->assertSee('Lector 2')
+            ->call('setReaderDirection', $exit->device_reader_id, 'sideways')->assertHasErrors('readerDirection')
+            ->call('setReaderDirection', $exit->device_reader_id, 'exit')->assertHasNoErrors();
+
+        $this->assertSame(['entry', 'exit'], [$entry->fresh()->direction, $exit->fresh()->direction]);
+        Livewire::test(Workspace::class, ['section' => 'dashboard'])
+            ->assertSeeInOrder(['Entradas y salidas con tag', 'XYZ-987', 'Nissan · NP300 · Blanco', '000123', 'Salida', 'Lector 2', 'XYZ-987', '000123', 'Entrada', 'Lector 1']);
+        $this->assertSame('Entrada denegada', (new Movement(['direction' => 'entry', 'event_type' => '197634']))->passage());
+        $this->assertSame('Salió', (new Movement(['direction' => 'exit', 'event_type' => '196893']))->passage());
     }
 
     public function test_unknown_card_does_not_fall_back_to_current_employee(): void

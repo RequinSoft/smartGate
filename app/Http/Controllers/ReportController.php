@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\MovementQuery;
 use App\Support\Audit;
+use App\Support\HikCentralEventTypes;
 use App\Support\Settings;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -24,7 +25,8 @@ class ReportController extends Controller
                     Settings::local($movement->occurred_at),
                     $movement->person?->name ?? 'Sin identificar', $movement->employee_number,
                     $movement->vehicle?->plate, $movement->card_number, $movement->device->name,
-                    $movement->location, $movement->direction, $movement->event_type,
+                    $movement->location, $movement->direction,
+                    ($label = HikCentralEventTypes::label($movement->event_type)) ? $label.' ('.$movement->event_type.')' : $movement->event_type,
                 ];
                 fputcsv($stream, array_map(self::safeCell(...), $values), escape: '');
             }

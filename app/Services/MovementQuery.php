@@ -24,7 +24,7 @@ class MovementQuery
 
     public static function build(array $filters): Builder
     {
-        return Movement::with(['person', 'vehicle', 'device'])
+        return Movement::with(['person', 'vehicle', 'device', 'reader'])
             ->where('occurred_at', '>=', CarbonImmutable::parse($filters['from'], Settings::timezone())->startOfDay()->utc())
             ->where('occurred_at', '<', CarbonImmutable::parse($filters['to'], Settings::timezone())->addDay()->startOfDay()->utc())
             ->when($filters['person'] ?? null, fn ($q, $id) => $q->where('person_id', $id))

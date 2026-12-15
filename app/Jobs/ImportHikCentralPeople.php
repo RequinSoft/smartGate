@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\HikCentralSync;
 use App\Services\ImportPeople;
 use App\Support\Audit;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -19,11 +20,14 @@ class ImportHikCentralPeople implements ShouldQueue
 
     public function middleware(): array
     {
-        return [(new WithoutOverlapping('hikcentral-import'))->dontRelease()->expireAfter(1860)];
+        return [(new WithoutOverlapping('hikcentral-import'))->shared()->dontRelease()->expireAfter(1860)];
     }
 
     public function handle(ImportPeople $import): void
     {
+        if (! HikCentralSync::enabled()->whereKey('people')->exists()) {
+            return;
+        }
         try {
             $import->run();
         } catch (Throwable $exception) {

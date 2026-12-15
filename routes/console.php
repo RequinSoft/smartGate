@@ -2,7 +2,9 @@
 
 use App\Jobs\PollDevice;
 use App\Jobs\RunBackup;
+use App\Jobs\SyncHikCentral;
 use App\Models\Device;
+use App\Models\HikCentralSync;
 use App\Models\User;
 use App\Services\ImportPeople;
 use App\Support\Audit;
@@ -27,6 +29,11 @@ Artisan::command('smartgate:admin {email} {--name=Administrador}', function () {
 })->purpose('Crear un administrador mediante contraseña interactiva');
 
 Artisan::command('smartgate:import-people', function (ImportPeople $import) {
+    if (! HikCentralSync::enabled()->whereKey('people')->exists()) {
+        $this->error('La sincronización de personas está deshabilitada en Configuración > HikCentral.');
+
+        return 1;
+    }
     $this->info('Personal importado: '.$import->run());
 })->purpose('Importar personal de HikCentral; los errores detienen la importación');
 
@@ -34,5 +41,6 @@ Schedule::call(function () {
     Device::where('read_enabled', true)->each(fn (Device $device) => PollDevice::dispatch($device->id));
 })->name('smartgate-poll')->everyMinute()->withoutOverlapping();
 Schedule::job(new RunBackup)->dailyAt('02:00');
+Schedule::call(SyncHikCentral::dispatchDue(...))->name('smartgate-hikcentral-sync')->everyMinute()->withoutOverlapping();
 Schedule::command('backup:clean')->dailyAt('03:00')->withoutOverlapping();
 Schedule::command('backup:monitor')->dailyAt('04:00')->withoutOverlapping();

@@ -31,14 +31,20 @@
                         <div class="nav-links">
                             @foreach($sections as $key)
                                 <a href="{{ route($key) }}" @class(['selected' => request()->routeIs($key)]) @if(request()->routeIs($key)) aria-current="page" @endif>
-                                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ \App\Livewire\Workspace::MENU_ICONS[$key] }}"/></svg>
+                                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ \App\Livewire\Workspace::MENU_ICONS[\Illuminate\Support\Str::after($key, 'audit-')] ?? \App\Livewire\Workspace::MENU_ICONS['audit'] }}"/></svg>
                                     <span>{{ \App\Livewire\Workspace::SECTIONS[$key][0] }}</span>
                                 </a>
                             @endforeach
                         </div>
                     </details>
                 @endforeach
-                <p class="nav-note">Horario: {{ \App\Support\Settings::timezone() }}.<br>Operaciones auditadas.</p>
+                <div class="nav-clock" data-server-clock data-now="{{ now()->getTimestampMs() }}" data-timezone="{{ \App\Support\Settings::timezone() }}">
+                    <span>Hora del servidor</span>
+                    <time data-clock-time>{{ \App\Support\Settings::local(now(), 'H:i:s') }}</time>
+                    <small data-clock-date>{{ \App\Support\Settings::local(now(), 'Y-m-d') }}</small>
+                    <small>{{ \App\Support\Settings::timezone() }}</small>
+                </div>
+                <p class="nav-note">Operaciones auditadas.</p>
             </nav>
         @endauth
         <main>{{ $slot }}</main>

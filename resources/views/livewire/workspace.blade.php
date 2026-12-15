@@ -1,6 +1,6 @@
 <div>
     <div class="page-heading">
-        <div><div class="eyebrow">SMARTGATE / GESTIÓN</div><h1>{{ \App\Livewire\Workspace::SECTIONS[$section][0] }}</h1></div>
+        <div><div class="eyebrow">SMARTGATE / {{ $isAudit ? 'AUDITORÍAS' : 'GESTIÓN' }}</div><h1>{{ \App\Livewire\Workspace::SECTIONS[$section][0] }}</h1></div>
         <span class="badge">{{ \App\Support\Settings::timezone() }} · {{ \App\Support\Settings::local(now(), 'Y-m-d') }}</span>
     </div>
     @if(session('status'))<div role="status" class="alert success">{{ session('status') }}</div>@endif
@@ -17,10 +17,10 @@
                 <x-input label="Buscar por nombre o número" wire:model.live.debounce.400ms="search" />
                 @if($section === 'people')<button type="button" wire:click="createPerson">+ Añadir persona</button>@endif
             </div>
-            <div class="table-wrap"><table><thead><tr><th>Empleado</th><th>Nombre</th><th>Grupo</th><th>Departamento</th><th>HikCentral ID</th><th>Estado</th><th></th></tr></thead><tbody>
+            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Empleado</th><th>Nombre</th><th>Grupo</th><th>Departamento</th><th>HikCentral ID</th><th>Estado</th><th></th></tr></thead><tbody>
                 @forelse($rows as $row)
-                    <tr wire:key="person-{{ $row->id }}"><td>{{ $row->employee_number }}</td><td>{{ $row->name }}</td><td>{{ $row->group?->name ?? '—' }}</td><td>{{ $row->department }}</td><td>{{ $row->hikcentral_id ?? 'Local' }}</td><td><span class="badge">{{ $row->active ? 'Activo' : 'Inactivo' }}</span></td><td><button class="secondary" wire:click="editPerson({{ $row->id }})">Editar</button></td></tr>
-                @empty<tr><td colspan="7" class="empty">{{ $section === 'people' ? 'No hay personal activo.' : 'No hay personal inactivo.' }}</td></tr>@endforelse
+                    <tr wire:key="person-{{ $row->id }}"><td>@if($row->hikcentral_photo_path)<a href="{{ route('people.photo', $row) }}" target="_blank" rel="noopener" title="Ampliar foto"><img class="person-photo" src="{{ route('people.photo', $row) }}" alt="Foto de {{ $row->name }}" loading="lazy" decoding="async"></a>@else<span class="person-photo person-photo-empty" aria-label="Sin foto">{{ mb_strtoupper(mb_substr($row->name, 0, 1)) }}</span>@endif</td><td>{{ $row->employee_number }}</td><td>{{ $row->name }}</td><td>{{ $row->group?->name ?? '—' }}</td><td>{{ $row->department }}</td><td>{{ $row->hikcentral_id ?? 'Local' }}</td><td><span class="badge">{{ $row->active ? 'Activo' : 'Inactivo' }}</span></td><td><button class="secondary" wire:click="editPerson({{ $row->id }})">Editar</button></td></tr>
+                @empty<tr><td colspan="8" class="empty">{{ $section === 'people' ? 'No hay personal activo.' : 'No hay personal inactivo.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showPersonModal)
@@ -164,6 +164,67 @@
                 @empty<tr><td colspan="6" class="empty">No hay operaciones remotas.</td></tr>@endforelse
             </tbody></table></div>
         </section>
+    @elseif($section === 'companies')
+        <section class="card">
+            <div class="toolbar">
+                <x-input label="Buscar por nombre, nombre corto o ubicación" wire:model.live.debounce.400ms="search" />
+                <button type="button" wire:click="createCompany">+ Añadir empresa</button>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Nombre</th><th>Nombre corto</th><th>Ubicación</th><th>Acciones</th></tr></thead>
+                    <tbody>
+                        @forelse($rows as $row)
+                            @php($mapsUrl = \App\Support\GoogleMapsLocation::url($row->location))
+                            <tr wire:key="company-{{ $row->id }}">
+                                <td>{{ $row->name }}</td>
+                                <td>{{ $row->short_name }}</td>
+                                <td>
+                                    @if($mapsUrl !== $row->location)
+                                        <div class="wrap-anywhere">{{ $row->location }}</div>
+                                    @endif
+                                    @if($mapsUrl)
+                                        <a class="badge" href="{{ $mapsUrl }}" target="_blank" rel="noopener noreferrer">Ver en Google Maps</a>
+                                    @endif
+                                </td>
+                                <td>
+                                    <div class="actions">
+                                        <button type="button" class="secondary" wire:click="editCompany({{ $row->id }})">Editar</button>
+                                        <button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" wire:confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="4" class="empty">No se encontraron empresas.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            {{ $rows->links() }}
+        </section>
+        @if($showCompanyModal)
+            <div class="modal-backdrop" wire:click.self="closeCompanyModal" wire:keydown.escape.window="closeCompanyModal">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="company-modal-title">
+                    <div class="modal-header">
+                        <h2 id="company-modal-title">{{ $editingId ? 'Editar empresa' : 'Añadir empresa' }}</h2>
+                        <button type="button" class="modal-close" wire:click="closeCompanyModal" aria-label="Cerrar">&times;</button>
+                    </div>
+                    <form wire:submit="saveCompany">
+                        @if($errors->any())<div role="alert" class="alert error"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
+                        <div class="form-grid">
+                            <x-input label="Nombre" wire:model="name" required maxlength="255" autofocus />
+                            <x-input label="Nombre corto" wire:model="companyShortName" required maxlength="255" />
+                            <x-input label="Ubicación" wire:model="location" required :maxlength="\App\Support\GoogleMapsLocation::MAX_URL_LENGTH" aria-describedby="company-location-help" />
+                        </div>
+                        <p id="company-location-help" class="muted small">Escriba una dirección completa, use coordenadas (latitud, longitud) o pegue el enlace que obtiene en Google Maps con Compartir → Copiar enlace.</p>
+                        <div class="actions">
+                            <button type="submit" wire:loading.attr="disabled">Guardar</button>
+                            <button type="button" class="secondary" wire:click="closeCompanyModal">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endif
     @elseif($section === 'devices')
         <div class="alert">ISAPI requiere validación por modelo y firmware. No active lectura/escritura hasta probar en un equipo de ensayo. El DS-K2801 puede requerir otro protocolo o SDK; su compatibilidad no está confirmada.</div>
         <section class="card">
@@ -185,29 +246,155 @@
             </form>
         </section>
         <section class="card">
+            <h2>Disponibles en HikCentral</h2>
+            <p class="muted">Equipos obtenidos en la última sincronización de HikCentral. No forman parte del sistema hasta que los agregue; después complete su URL ISAPI, credenciales y ubicación.</p>
+            <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo / serie</th><th>IP / estado</th><th>Protocolo</th><th></th></tr></thead><tbody>
+                @forelse($hikcentralDevices as $item)<tr wire:key="hikcentral-device-{{ $item->id }}"><td>{{ $item->name }}<br><small>ID {{ $item->index_code }}</small></td><td>{{ \App\Services\ImportInterfaceHDevice::modelFromSerial($item->code) ?? '—' }}@if($item->code)<br><small>{{ $item->code }}</small>@endif</td><td>{{ $item->ip_address ? $item->ip_address.($item->port ? ':'.$item->port : '') : '—' }}@if($item->online !== null)<br><small>{{ $item->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $item->treaty_type ?? '—' }}</td><td><button wire:click="addHikcentralDevice({{ $item->id }})">Agregar</button></td></tr>
+                @empty<tr><td colspan="5" class="empty">No hay equipos pendientes. Habilite «Dispositivos» en la sincronización de HikCentral (Configuración › HikCentral).</td></tr>@endforelse
+            </tbody></table></div>
+        </section>
+        @can('devices.manage')
+        <section class="card">
+            <h2>Lectores</h2>
+            <p class="muted">Los lectores de cada equipo se detectan automáticamente con los eventos recibidos (HikCentral no permite listarlos). Defina cuál registra entradas y cuál salidas; el sentido se propone a partir del nombre del lector. Si un lector queda «No determinado» se usa el sentido del dispositivo. Al cambiarlo se corrigen también los movimientos ya registrados de ese lector.</p>
+            <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Puerta</th><th>Lector</th><th>Último evento</th><th>Sentido</th></tr></thead><tbody>
+                @forelse($deviceReaders as $reader)<tr wire:key="reader-{{ $reader->id }}"><td>{{ $reader->device->name }}</td><td>{{ $reader->door_name ?? '—' }}</td><td>{{ $reader->label() }}<br><small>ID {{ $reader->external_id }}</small></td><td>{{ $reader->last_seen_at ? \App\Support\Settings::local($reader->last_seen_at) : '—' }}</td>
+                    <td><select aria-label="Sentido de {{ $reader->label() }}" wire:change="setReaderDirection({{ $reader->id }}, $event.target.value)">@foreach(\App\Models\DeviceReader::DIRECTIONS as $value => $label)<option value="{{ $value }}" @selected($reader->direction === $value)>{{ $label }}</option>@endforeach</select></td></tr>
+                @empty<tr><td colspan="5" class="empty">Aún no se han detectado lectores. Aparecerán al recibir eventos de los equipos.</td></tr>@endforelse
+            </tbody></table></div>
+        </section>
+        @endcan
+        <section class="card">
             <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo</th><th>IP / estado</th><th>Ubicación</th><th>Lectura / escritura</th><th>Última lectura</th><th>Error</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">interfazH</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location }} · {{ $row->direction }}</td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif</div></td></tr>
+                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif</div></td></tr>
                 @empty<tr><td colspan="8" class="empty">Registre sus puntos de acceso.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
     @elseif($section === 'groups')
         <section class="card">
             <x-input label="Buscar grupo" wire:model.live.debounce.400ms="search" />
-            <p class="muted">Grupos recibidos de interfazH. El ID externo corresponde al identificador enviado por el sistema de origen.</p>
+            <p class="muted">Grupos recibidos de interfazH o HikCentral. El ID externo corresponde al identificador del sistema de origen.</p>
             <div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Grupo padre</th><th>Origen</th><th>ID externo</th><th>Personas</th></tr></thead><tbody>
                 @forelse($rows as $row)
-                    <tr wire:key="group-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->parent?->name ?? '—' }}</td><td>{{ $row->source }}</td><td>{{ $row->external_id }}</td><td>{{ $row->people_count }}</td></tr>
+                    <tr wire:key="group-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->parent?->name ?? '—' }}</td><td>{{ $row->source }}</td><td>{{ $row->hikcentral_index_code ?? $row->external_id }}</td><td>{{ $row->people_count }}</td></tr>
                 @empty<tr><td colspan="5" class="empty">No hay grupos para mostrar.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
     @elseif($section === 'integrations')
+        @can('settings.manage')
+            <section class="card">
+                <h2>Configuración de HikCentral</h2>
+                <p class="muted">Configure el acceso a OpenAPI Artemis. Los ajustes guardados tienen prioridad sobre las variables del servidor. La Key y el Secret se almacenan cifrados y no se muestran al volver a abrir esta pantalla.</p>
+                <form wire:submit="saveHikcentral">
+                    <div class="form-grid">
+                        <x-input label="URL de HikCentral" type="url" wire:model="hikcentralUrl" placeholder="https://hikcentral.interno:443" required />
+                        <x-input label="Key (AppKey)" type="password" wire:model="hikcentralKey" autocomplete="new-password" :placeholder="$hikcentralKeySet ? 'Configurada; deje vacío para conservar' : 'Capture la AppKey'" />
+                        <x-input label="Secret (AppSecret)" type="password" wire:model="hikcentralSecret" autocomplete="new-password" :placeholder="$hikcentralSecretSet ? 'Configurado; deje vacío para conservar' : 'Capture el AppSecret'" />
+                        <x-input label="Archivo de certificados CA (opcional)" wire:model="hikcentralCaBundle" placeholder="/ruta/ca-interna.pem" />
+                        <x-input label="Huella del certificado autofirmado (opcional)" wire:model="hikcentralTlsPin" placeholder="sha256//..." />
+                    </div>
+                    <p class="muted small">La URL admite únicamente HTTPS, host y puerto opcional, sin /artemis. El archivo CA debe ser legible por el servidor web y los workers; déjelo vacío para usar los certificados de confianza del sistema.</p>
+                    <p class="muted small">HikCentral suele usar un certificado autofirmado emitido para 127.0.0.1. Para conectarse como TGuard sin aceptar cualquier certificado, use <strong>Obtener huella</strong> y guarde: SmartGate solo aceptará la llave pública con esa huella SHA-256 y rechazará cualquier otra. Déjela vacía para exigir un certificado de confianza válido para el host.</p>
+                    <div class="actions">
+                        <button type="button" class="secondary" wire:click="fetchHikcentralPin" wire:loading.attr="disabled" wire:target="fetchHikcentralPin">Obtener huella</button>
+                        <button wire:loading.attr="disabled" wire:target="saveHikcentral">Guardar configuración</button>
+                    </div>
+                </form>
+            </section>
+        @endcan
         <section class="card">
-            <h2>Importación inicial · HikCentral Professional 3.0.0</h2>
-            <p>Importa nombre, número de empleado, identificador de HikCentral y organización mediante OpenAPI Artemis.</p>
-            <dl><dt>URL configurada</dt><dd>{{ config('hikvision.hikcentral.url') ?: 'No configurada' }}</dd><dt>Credenciales</dt><dd>{{ config('hikvision.hikcentral.key') && config('hikvision.hikcentral.secret') ? 'Configuradas (ocultas)' : 'Pendientes' }}</dd></dl>
-            <p class="muted">Configure las variables HIKCENTRAL_URL, HIKCENTRAL_KEY y HIKCENTRAL_SECRET en el servidor. Para certificados internos configure HIKCENTRAL_CA_BUNDLE; no se omite la validación TLS.</p>
-            <div class="alert">La importación conserva personId y personCode por separado. Una respuesta incompatible o un conflicto detiene la ejecución; las páginas anteriores permanecen guardadas y puede repetirla. No importa tarjetas ni concede accesos.</div>
-            <button wire:click="importPeople" wire:loading.attr="disabled" wire:confirm="¿Importar o actualizar el personal desde HikCentral?">Importar personal</button>
+            <h2>Sincronización de HikCentral</h2>
+            <p>Marque qué recursos desea traer y configure su frecuencia en minutos. Use 0 para sincronizar solo de forma manual (60 = cada hora, 1440 = cada día).</p>
+            <p class="muted small">Las tarjetas ligadas a cada persona en HikCentral, sus fotos y vínculos a grupos se aplican únicamente a personas ya vinculadas con HikCentral. No se borran registros ni se envían tarjetas a dispositivos. Los eventos se leen solo de las puertas de dispositivos agregados al sistema y se registran en Movimientos.</p>
+            <form wire:submit="saveHikcentralSync">
+                <div class="form-grid">
+                    @foreach(\App\Models\HikCentralSync::RESOURCES as $key => $label)
+                        @php($sync = $hikcentralSyncStatus[$key])
+                        <fieldset>
+                            <legend>{{ $label }}</legend>
+                            @can('settings.manage')
+                                <label class="check"><input type="checkbox" wire:model="hikcentralSync.{{ $key }}.enabled"> Habilitar {{ mb_strtolower($label) }}</label>
+                                <x-input label="Frecuencia (minutos)" type="number" min="0" :max="\App\Models\HikCentralSync::MAX_INTERVAL" step="1" wire:model="hikcentralSync.{{ $key }}.minutes" required />
+                            @else
+                                <p>{{ ! $sync->enabled ? 'Deshabilitado' : ($sync->interval_minutes === 0 ? 'Solo manual' : 'Cada '.$sync->interval_minutes.' minutos') }}</p>
+                            @endcan
+                            <span class="muted small">Último intento: {{ $sync->last_started_at ? \App\Support\Settings::local($sync->last_started_at) : 'Sin intentos' }}</span>
+                        </fieldset>
+                    @endforeach
+                </div>
+                <fieldset>
+                    <legend>Tipos de evento a leer</legend>
+                    <p class="muted small">HikCentral exige indicar el tipo de evento; cada tipo seleccionado genera consultas adicionales.</p>
+                    @foreach(\App\Support\HikCentralEventTypes::CATALOG as $category => $types)
+                        <p><strong>{{ $category }}</strong></p>
+                        <div class="form-grid">
+                            @foreach($types as $code => $typeLabel)
+                                @can('settings.manage')
+                                    <label class="check"><input type="checkbox" value="{{ $code }}" wire:model="hikcentralEventTypes"> {{ $typeLabel }} <small class="muted">({{ $code }})</small></label>
+                                @else
+                                    @if(in_array((string) $code, $hikcentralEventTypes, true))<span>{{ $typeLabel }} <small class="muted">({{ $code }})</small></span>@endif
+                                @endcan
+                            @endforeach
+                        </div>
+                    @endforeach
+                </fieldset>
+                <div class="actions">
+                    @can('settings.manage')
+                        <button type="submit" class="secondary" wire:loading.attr="disabled">Guardar preferencias</button>
+                    @endcan
+                    <button type="button" wire:click="syncHikcentralNow" wire:loading.attr="disabled" wire:confirm="¿Sincronizar ahora los recursos habilitados según las preferencias guardadas?">Sincronizar ahora</button>
+                </div>
+            </form>
+        </section>
+        <section class="card">
+            <h2>Grupo de bajas</h2>
+            <p>Las personas que pertenezcan a este grupo de HikCentral, o a sus subgrupos, se darán de baja en SmartGate. Sus tarjetas RFID activas pasarán a inactivas y se solicitará su eliminación en los equipos.</p>
+            <p class="muted small">Se aplica al guardar y en cada sincronización de grupos. Si una persona sale del grupo, se reactiva, pero sus tarjetas no se reasignan automáticamente.</p>
+            @can('settings.manage')
+                <form wire:submit="saveHikcentralInactiveGroup">
+                    <div class="form-grid">
+                        <x-select label="Grupo de HikCentral para bajas" wire:model="hikcentralInactiveGroup">
+                            <option value="">Sin grupo de bajas</option>
+                            @foreach($hikcentralGroups as $hikGroup)
+                                <option value="{{ $hikGroup->hikcentral_index_code }}" wire:key="inactive-group-{{ $hikGroup->id }}">{{ $hikGroup->name }}</option>
+                            @endforeach
+                        </x-select>
+                    </div>
+                    @if($hikcentralGroups->isEmpty())<p class="muted small">Sincronice los grupos de HikCentral para poder elegir uno.</p>@endif
+                    <div class="actions"><button type="submit" wire:loading.attr="disabled" wire:target="saveHikcentralInactiveGroup" wire:confirm="Las personas de este grupo se darán de baja y sus tarjetas se desactivarán. ¿Continuar?">Guardar grupo de bajas</button></div>
+                </form>
+            @else
+                <p>{{ $hikcentralGroups->firstWhere('hikcentral_index_code', $hikcentralInactiveGroup)?->name ?? 'Sin grupo de bajas' }}</p>
+            @endcan
+        </section>
+        <section class="card">
+            <div class="toolbar">
+                <h2>Últimos intentos de sincronización</h2>
+                <button type="button" class="secondary" wire:click="$refresh" wire:loading.attr="disabled">Actualizar historial</button>
+            </div>
+            <p class="muted small">Se muestran los 20 resultados más recientes. Cada fila corresponde a un recurso; los trabajos en cola aparecen cuando registran un resultado.</p>
+            <div class="table-wrap">
+                <table aria-label="Historial de sincronización de HikCentral">
+                    <thead><tr><th scope="col">Fecha del resultado</th><th scope="col">Recurso</th><th scope="col">Ejecución</th><th scope="col">Estado</th><th scope="col">Resultado</th></tr></thead>
+                    <tbody>
+                        @forelse($hikcentralSyncHistory as $attempt)
+                            <tr wire:key="hikcentral-sync-result-{{ $attempt['id'] }}">
+                                <td>{{ $attempt['date'] }}</td>
+                                <td>{{ $attempt['resource'] }}</td>
+                                <td>{{ $attempt['execution'] }}</td>
+                                <td><span class="badge">{{ $attempt['state'] }}</span></td>
+                                <td>
+                                    @foreach($attempt['details'] as $detail)
+                                        <div>{{ $detail }}</div>
+                                    @endforeach
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="5" class="empty">Aún no hay resultados de sincronización registrados.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
         </section>
     @elseif($section === 'interfaceh')
         <section class="card">
@@ -234,6 +421,19 @@
         </section>
     @elseif(in_array($section, ['movements', 'dashboard']))
         @if($section === 'dashboard')
+            <section class="card" wire:poll.30s>
+                <h2>Entradas y salidas con tag</h2>
+                <p class="muted small">Últimos 20 movimientos con tag. El vehículo es el ligado al tag en Asignaciones RFID a la fecha del evento; el sentido corresponde al lector. Se actualiza cada 30 segundos.</p>
+                <div class="table-wrap"><table><thead><tr><th>Fecha y hora</th><th>Vehículo</th><th>Tag</th><th>Movimiento</th><th>Punto de acceso</th></tr></thead><tbody>
+                    @forelse($tagMovements as $movement)<tr wire:key="tag-movement-{{ $movement->id }}">
+                        <td>{{ \App\Support\Settings::local($movement->occurred_at, 'Y-m-d') }}<br><strong>{{ \App\Support\Settings::local($movement->occurred_at, 'H:i:s') }}</strong></td>
+                        <td>@if($movement->vehicle)<strong>{{ $movement->vehicle->plate }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small>@else<span class="muted">Sin vehículo asignado</span>@endif @if($movement->person)<br><small>{{ $movement->person->name }}</small>@endif</td>
+                        <td>{{ $movement->card_number }}</td>
+                        <td>@php($passage = $movement->passage())<span @class(['badge', 'badge-entry' => in_array($passage, ['Entró', 'Entrada']), 'badge-exit' => in_array($passage, ['Salió', 'Salida']), 'badge-denied' => str_contains($passage, 'denegad')])>{{ $passage }}</span>@if($label = \App\Support\HikCentralEventTypes::label($movement->event_type))<br><small>{{ $label }}</small>@endif</td>
+                        <td>{{ $movement->device->name }}<br><small>{{ $movement->reader?->label() ?? $movement->location }}</small></td>
+                    </tr>@empty<tr><td colspan="5" class="empty">Aún no hay movimientos con tag.</td></tr>@endforelse
+                </tbody></table></div>
+            </section>
             <div class="stats"><section class="card"><span>Eventos en el período</span><strong>{{ $rows->total() }}</strong></section><section class="card"><span>Personal activo</span><strong>{{ $people->where('active', true)->count() }}</strong></section><section class="card"><span>Vehículos activos</span><strong>{{ $vehicles->where('active', true)->count() }}</strong></section></div>
         @endif
         <section class="card">
@@ -251,18 +451,44 @@
             </form>
             <p class="muted small">Se muestran eventos de acceso, incluidos intentos rechazados. El tipo mayor:menor es el código original, no una confirmación de paso físico. El sentido corresponde a la configuración del punto; un RFID no identificado no se atribuye al propietario actual.</p>
             <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Vehículo</th><th>RFID</th><th>Equipo / ubicación</th><th>Sentido</th><th>Tipo</th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="movement-{{ $row->id }}"><td>{{ \App\Support\Settings::local($row->occurred_at) }}</td><td>{{ $row->person?->name ?? 'Sin identificar' }}<br><small>{{ $row->employee_number }}</small></td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ $row->card_number ?? '—' }}</td><td>{{ $row->device->name }}<br><small>{{ $row->location }}</small></td><td>{{ ['entry' => 'Entrada', 'exit' => 'Salida', 'unknown' => 'No determinado'][$row->direction] }}</td><td>{{ $row->event_type }}</td></tr>
+                @forelse($rows as $row)<tr wire:key="movement-{{ $row->id }}"><td>{{ \App\Support\Settings::local($row->occurred_at) }}</td><td>{{ $row->person?->name ?? 'Sin identificar' }}<br><small>{{ $row->employee_number }}</small></td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ $row->card_number ?? '—' }}</td><td>{{ $row->device->name }}<br><small>{{ $row->location }}@if($row->reader) · {{ $row->reader->label() }}@endif</small></td><td>{{ ['entry' => 'Entrada', 'exit' => 'Salida', 'unknown' => 'No determinado'][$row->direction] }}</td><td>{{ \App\Support\HikCentralEventTypes::label($row->event_type) ?? $row->event_type }}@if(\App\Support\HikCentralEventTypes::label($row->event_type))<br><small>{{ $row->event_type }}</small>@endif</td></tr>
                 @empty<tr><td colspan="7" class="empty">No hay movimientos para los filtros seleccionados.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
-    @elseif($section === 'audit')
+    @elseif($isAudit)
         <section class="card">
             <h2>Bitácora de operaciones</h2>
-            <p class="muted">Incluye autenticaciones, cambios, solicitudes, confirmaciones y fallos. Sin edición ni eliminación desde la aplicación. Un administrador de base de datos sí puede alterarla: para evidencia inmutable configure un destino externo de solo anexado.</p>
+            <p class="muted">
+                @switch($section)
+                    @case('audit')
+                        Incluye autenticaciones, cambios, solicitudes, confirmaciones y fallos.
+                        @break
+                    @case('audit-logins')
+                        Inicios y cierres de sesión, e intentos de acceso fallidos.
+                        @break
+                    @case('audit-roles')
+                        Cambios registrados en roles y en las asignaciones de roles a usuarios.
+                        @break
+                    @default
+                        Altas, bajas y cambios registrados para este catálogo.
+                @endswitch
+                La bitácora es de solo lectura desde la aplicación.
+            </p>
             <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Actor</th><th>Acción</th><th>Entidad</th><th>Detalle</th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="audit-{{ $row->id }}"><td>{{ \App\Support\Settings::local($row->created_at) }}</td><td>{{ $row->causer?->name ?? 'Sistema / no autenticado' }}</td><td>{{ $row->description }}</td><td>{{ class_basename($row->subject_type ?? '') }} #{{ $row->subject_id }}</td><td><details><summary>Ver cambios</summary><pre>{{ json_encode($row->properties, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre></details></td></tr>
-                @empty<tr><td colspan="5" class="empty">Sin registros.</td></tr>@endforelse
+                @forelse($rows as $row)
+                    @php($action = \App\Support\AuditLog::label($row, $section))
+                    <tr wire:key="audit-{{ $row->id }}">
+                        <td>{{ \App\Support\Settings::local($row->created_at) }}</td>
+                        <td>{{ $row->causer?->name ?? 'Sistema / no autenticado' }}@if($row->description === 'auth.failed' && $row->getProperty('email'))<br><small>{{ $row->getProperty('email') }}</small>@endif</td>
+                        <td>{{ $action }}@if($action !== $row->description)<br><small>{{ $row->description }}</small>@endif</td>
+                        <td>{{ $row->subject_type ? class_basename($row->subject_type).' #'.$row->subject_id : '—' }}</td>
+                        <td><details><summary>Ver detalle</summary><pre>{{ json_encode($row->properties, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre></details></td>
+                    </tr>
+                @empty<tr><td colspan="5" class="empty">Sin registros en esta sección.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
+            @if($section === 'audit')
+                <p class="muted small">Un administrador de base de datos sí puede alterar la bitácora: para evidencia inmutable configure un destino externo de solo anexado.</p>
+            @endif
         </section>
     @elseif($section === 'users')
         <section class="card">
