@@ -41,10 +41,10 @@
                 <x-input label="Buscar por nombre o número" wire:model.live.debounce.400ms="search" />
                 @if($section === 'people')<button type="button" wire:click="createPerson">+ Añadir persona</button>@endif
             </div>
-            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Empleado</th><th>Nombre</th><th>Grupo</th><th>Departamento</th><th>HikCentral ID</th><th>Estado</th><th></th></tr></thead><tbody>
+            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Empleado</th><th>Nombre</th><th>Empresa</th><th>Grupo</th><th>Departamento</th><th>HikCentral ID</th><th>Estado</th><th></th></tr></thead><tbody>
                 @forelse($rows as $row)
-                    <tr wire:key="person-{{ $row->id }}"><td>@if($row->hikcentral_photo_path)<a href="{{ route('people.photo', $row) }}" target="_blank" rel="noopener" title="Ampliar foto"><img class="person-photo" src="{{ route('people.photo', $row) }}" alt="Foto de {{ $row->name }}" loading="lazy" decoding="async"></a>@else<span class="person-photo person-photo-empty" aria-label="Sin foto">{{ mb_strtoupper(mb_substr($row->name, 0, 1)) }}</span>@endif</td><td>{{ $row->employee_number }}</td><td>{{ $row->name }}</td><td>{{ $row->group?->name ?? '—' }}</td><td>{{ $row->department }}</td><td>{{ $row->hikcentral_id ?? 'Local' }}</td><td><span class="badge">{{ $row->active ? 'Activo' : 'Inactivo' }}</span></td><td><button class="secondary" wire:click="editPerson({{ $row->id }})">Editar</button></td></tr>
-                @empty<tr><td colspan="8" class="empty">{{ $section === 'people' ? 'No hay personal activo.' : 'No hay personal inactivo.' }}</td></tr>@endforelse
+                    <tr wire:key="person-{{ $row->id }}"><td>@if($row->hikcentral_photo_path)<a href="{{ route('people.photo', $row) }}" target="_blank" rel="noopener" title="Ampliar foto"><img class="person-photo" src="{{ route('people.photo', $row) }}" alt="Foto de {{ $row->name }}" loading="lazy" decoding="async"></a>@else<span class="person-photo person-photo-empty" aria-label="Sin foto">{{ mb_strtoupper(mb_substr($row->name, 0, 1)) }}</span>@endif</td><td>{{ $row->employee_number }}</td><td>{{ $row->name }}</td><td>{{ $row->company?->short_name ?? '—' }}</td><td>{{ $row->group?->name ?? '—' }}</td><td>{{ $row->department }}</td><td>{{ $row->hikcentral_id ?? 'Local' }}</td><td><span class="badge">{{ $row->active ? 'Activo' : 'Inactivo' }}</span></td><td><button class="secondary" wire:click="editPerson({{ $row->id }})">Editar</button></td></tr>
+                @empty<tr><td colspan="9" class="empty">{{ $section === 'people' ? 'No hay personal activo.' : 'No hay personal inactivo.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showPersonModal)
@@ -60,6 +60,12 @@
                             <x-input label="Nombre completo" wire:model="name" required maxlength="255" autofocus />
                             <x-input label="Número de empleado" wire:model="number" required maxlength="32" />
                             <x-input label="Departamento / organización" wire:model="department" maxlength="255" />
+                            @if($companies->isNotEmpty())
+                                <x-select label="Empresa" wire:model="personCompanyId" :required="!auth()->user()->hasRole('Administrador')">
+                                    <option value="">{{ auth()->user()->hasRole('Administrador') ? 'Sin empresa' : 'Seleccionar…' }}</option>
+                                    @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
+                                </x-select>
+                            @endif
                             <label class="check"><input type="checkbox" wire:model="active"> Persona activa</label>
                         </div>
                         <div class="actions"><button wire:loading.attr="disabled">Guardar</button><button type="button" class="secondary" wire:click="closePersonModal">Cancelar</button></div>
@@ -97,6 +103,12 @@
                             <x-input label="Modelo" wire:model="vehicleModel" required maxlength="100" />
                             <x-input label="Versión" wire:model="vehicleVersion" required maxlength="100" />
                             <x-input label="Color" wire:model="vehicleColor" required maxlength="64" />
+                            @if($vehicleOwnership === 'company')
+                                <x-select label="Empresa propietaria" wire:model="vehicleCompanyId" required>
+                                    <option value="">Seleccionar…</option>
+                                    @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
+                                </x-select>
+                            @endif
                             <x-input label="Fotografía (opcional)" type="file" wire:model="vehiclePhoto" accept="image/jpeg,image/png,image/webp" autofocus />
                             <label class="check"><input type="checkbox" wire:model="active"> Vehículo activo</label>
                         </div>
@@ -144,6 +156,12 @@
                         @if($errors->any())<div role="alert" class="alert error"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
                         <p class="muted">El número se conserva como texto, incluidos los ceros iniciales. Registrar un RFID no lo asigna ni lo envía a los dispositivos.</p>
                         <x-input label="Número de tarjeta RFID (decimal)" wire:model="number" required pattern="[0-9]{1,32}" maxlength="32" autofocus />
+                        @if($companies->isNotEmpty())
+                            <x-select label="Empresa" wire:model="rfidCompanyId" :required="!auth()->user()->hasRole('Administrador')">
+                                <option value="">{{ auth()->user()->hasRole('Administrador') ? 'Sin empresa' : 'Seleccionar…' }}</option>
+                                @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
+                            </x-select>
+                        @endif
                         <div class="actions"><button wire:loading.attr="disabled">Guardar</button><button type="button" class="secondary" wire:click="closeRfidModal">Cancelar</button></div>
                     </form>
                 </div>
@@ -204,7 +222,7 @@
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar por nombre, nombre corto o ubicación" wire:model.live.debounce.400ms="search" />
-                <button type="button" wire:click="createCompany">+ Añadir empresa</button>
+                @if(auth()->user()->hasRole('Administrador'))<button type="button" wire:click="createCompany">+ Añadir empresa</button>@endif
             </div>
             <div class="table-wrap">
                 <table>
@@ -228,7 +246,7 @@
                                 <td>
                                     <div class="actions">
                                         <button type="button" class="secondary" wire:click="editCompany({{ $row->id }})">Editar</button>
-                                        <button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" data-confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>
+                                        @if(auth()->user()->hasRole('Administrador'))<button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" data-confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>@endif
                                     </div>
                                 </td>
                             </tr>
@@ -305,6 +323,7 @@
         @else
         </section>
         @endif
+        @if(auth()->user()->hasRole('Administrador'))
         <section class="card">
             <h2>Disponibles en HikCentral</h2>
             <p class="muted">Equipos obtenidos en la última sincronización de HikCentral. No forman parte del sistema hasta que los agregue; después complete su URL ISAPI, credenciales y ubicación.@if($companies->count() === 1) Se asignarán a la empresa <strong>{{ $companies->first()->name }}</strong>.@elseif($companies->count() >= 2) Elija la empresa de cada equipo antes de agregarlo.@endif</p>
@@ -313,6 +332,7 @@
                 @empty<tr><td colspan="{{ $companies->count() >= 2 ? 6 : 5 }}" class="empty">No hay equipos pendientes. Habilite «Dispositivos» en la sincronización de HikCentral (Configuración › HikCentral).</td></tr>@endforelse
             </tbody></table></div>
         </section>
+        @endif
         @can('devices.manage')
         <section class="card">
             <h2>Lectores</h2>
@@ -522,7 +542,7 @@
         @if($section === 'vehicle-events')
             <section class="card">
                 <h2>Entradas y salidas con tag</h2>
-                <p class="muted small">Últimos 20 pasos de vehículos. Las lecturas cercanas del mismo tag en un acceso cuentan como un paso; el primer lector válido indica el sentido. Se actualiza cada 30 segundos.</p>
+                <p class="muted small">Últimos 20 pasos de vehículos. La primera lectura y las del mismo tag en el mismo acceso durante los cinco minutos siguientes cuentan como un paso; el primer lector válido indica el sentido. Se actualiza cada 30 segundos.</p>
                 <livewire:recent-events-table :show-vehicles="true" />
             </section>
         @elseif($section === 'people-events')
@@ -605,9 +625,45 @@
             <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th>Roles</th><th></th></tr></thead><tbody>
                 @foreach($rows as $row)<tr wire:key="user-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->email }}</td><td>{{ $row->getRoleNames()->join(', ') }}</td><td><button class="secondary" wire:click="editUser({{ $row->id }})">Editar</button></td></tr>@endforeach
             </tbody></table></div>{{ $rows->links() }}
-            <h3>Permisos por rol (Spatie Permission)</h3>
-            @foreach($roles as $item)<details><summary>{{ $item->name }}</summary><p>{{ $item->permissions->pluck('name')->join(' · ') }}</p></details>@endforeach
+            <h3>Permisos y empresas por rol</h3>
+            <div class="table-wrap"><table><thead><tr><th>Rol</th><th>Permisos</th><th>Empresas con acceso</th><th></th></tr></thead><tbody>
+                @foreach($roles as $item)
+                    @php($assignedCompanies = $roleCompanyNames->get($item->id, collect()))
+                    <tr wire:key="role-{{ $item->id }}">
+                        <td>{{ $item->name }}</td>
+                        <td>{{ $item->name === 'Administrador' ? 'Acceso total' : $item->permissions->pluck('name')->join(' · ') }}</td>
+                        <td>{{ $item->name === 'Administrador' ? 'Todas las empresas' : ($assignedCompanies->isEmpty() ? 'Ninguna (sin datos de empresas)' : $assignedCompanies->pluck('name')->join(', ')) }}</td>
+                        <td>@unless($item->name === 'Administrador')<button class="secondary" wire:click="editRole({{ $item->id }})">Editar permisos y empresas</button>@endunless</td>
+                    </tr>
+                @endforeach
+            </tbody></table></div>
         </section>
+        @if($showRoleModal)
+            <div class="modal-backdrop" wire:click.self="closeRoleEditor" wire:keydown.escape.window="closeRoleEditor">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="role-modal-title">
+                    <div class="modal-header">
+                        <h2 id="role-modal-title">Editar permisos y empresas</h2>
+                        <button type="button" class="modal-close" wire:click="closeRoleEditor" aria-label="Cerrar">&times;</button>
+                    </div>
+                    <form wire:submit="saveRole">
+                        <fieldset><legend>Permisos</legend>
+                            @foreach($permissions as $permission)
+                                <label class="check"><input type="checkbox" wire:model="rolePermissions" value="{{ $permission->name }}"> {{ $permission->name }}</label>
+                            @endforeach
+                        </fieldset>
+                        <fieldset><legend>Empresas visibles</legend>
+                            @forelse($roleCompanies as $company)
+                                <label class="check"><input type="checkbox" wire:model="roleCompanyIds" value="{{ $company->id }}"> {{ $company->name }}</label>
+                            @empty
+                                <p class="muted">No hay empresas registradas.</p>
+                            @endforelse
+                        </fieldset>
+                        <p class="muted">Si no se selecciona ninguna empresa, el rol no verá datos de empresas. El administrador siempre conserva acceso total.</p>
+                        <div class="actions"><button wire:loading.attr="disabled">Guardar permisos y empresas</button><button type="button" class="secondary" wire:click="closeRoleEditor">Cancelar</button></div>
+                    </form>
+                </div>
+            </div>
+        @endif
     @elseif($section === 'backups')
         <section class="card">
             <h2>Spatie Backup</h2>

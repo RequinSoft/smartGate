@@ -76,12 +76,19 @@ class InterfaceHTokenManagementTest extends TestCase
             ->assertUnauthorized();
     }
 
-    public function test_only_users_with_integration_permission_can_manage_interfaceh_tokens(): void
+    public function test_non_administrators_cannot_manage_interfaceh_tokens(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
 
         $this->actingAs($operator)->get('/interfaceh')->assertForbidden();
         Livewire::actingAs($operator)
+            ->test(Workspace::class, ['section' => 'vehicle-events'])
+            ->call('generateInterfaceHToken')
+            ->assertForbidden();
+
+        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
+        $this->actingAs($importer)->get('/interfaceh')->assertForbidden();
+        Livewire::actingAs($importer)
             ->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('generateInterfaceHToken')
             ->assertForbidden();

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Livewire\Workspace;
+use App\Models\Company;
 use App\Models\Group;
 use App\Models\Person;
 use App\Models\RfidTag;
@@ -11,7 +12,9 @@ use App\Models\Vehicle;
 use App\Services\RfidService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class InactiveRecordsTest extends TestCase
@@ -26,9 +29,10 @@ class InactiveRecordsTest extends TestCase
 
     public function test_menu_exposes_inactive_sections_with_existing_permissions(): void
     {
-        $operator = User::factory()->create()->assignRole('Operador');
+        $operator = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa de flotilla', 'short_name' => 'EF']);
         $this->assertSame(
-            ['inactive-summary', 'inactive-people', 'inactive-vehicles', 'inactive-rfid'],
+            ['inactive-summary', 'inactive-people', 'inactive-vehicles', 'inactive-rfid', 'inactive-groups'],
             array_values(Workspace::menuGroupsFor($operator)['Inactivos']),
         );
         $this->actingAs($operator)->get('/inactive-people')->assertOk()->assertSee('Personal inactivo');
@@ -72,10 +76,12 @@ class InactiveRecordsTest extends TestCase
     public function test_dashboard_counts_only_active_people_and_vehicles(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
-        Person::create(['employee_number' => 'ON-001', 'name' => 'Activo', 'active' => true]);
-        Person::create(['employee_number' => 'OFF-001', 'name' => 'Inactivo', 'active' => false]);
-        Vehicle::create(['plate' => 'ON-001', 'description' => 'Activo', 'active' => true]);
-        Vehicle::create(['plate' => 'OFF-001', 'description' => 'Inactivo', 'active' => false]);
+        $company = Company::create(['name' => 'Empresa panel', 'short_name' => 'EP']);
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        Person::create(['employee_number' => 'ON-001', 'name' => 'Activo', 'active' => true, 'company_id' => $company->id]);
+        Person::create(['employee_number' => 'OFF-001', 'name' => 'Inactivo', 'active' => false, 'company_id' => $company->id]);
+        Vehicle::create(['plate' => 'ON-001', 'description' => 'Activo', 'active' => true, 'ownership' => 'company', 'company_id' => $company->id]);
+        Vehicle::create(['plate' => 'OFF-001', 'description' => 'Inactivo', 'active' => false, 'ownership' => 'company', 'company_id' => $company->id]);
 
         $this->actingAs($operator)->get('/summary')->assertOk()
             ->assertSee('<span>Personas activas</span><strong>1</strong>', false)
@@ -91,8 +97,10 @@ class InactiveRecordsTest extends TestCase
     public function test_personnel_lists_and_search_keep_active_and_inactive_people_separate(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
-        $active = Person::create(['employee_number' => 'ON-001', 'name' => 'Persona activa', 'active' => true]);
-        $inactive = Person::create(['employee_number' => 'OFF-001', 'name' => 'Persona inactiva', 'active' => false]);
+        $company = Company::create(['name' => 'Empresa personal', 'short_name' => 'EP']);
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $active = Person::create(['employee_number' => 'ON-001', 'name' => 'Persona activa', 'active' => true, 'company_id' => $company->id]);
+        $inactive = Person::create(['employee_number' => 'OFF-001', 'name' => 'Persona inactiva', 'active' => false, 'company_id' => $company->id]);
 
         foreach (['people' => $active, 'inactive-people' => $inactive] as $section => $expected) {
             $component = Livewire::actingAs($operator)->test(Workspace::class, ['section' => $section])
@@ -114,7 +122,9 @@ class InactiveRecordsTest extends TestCase
     public function test_vehicle_lists_support_deactivation_and_reactivation(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
-        $details = ['brand' => 'Toyota', 'model' => 'Hilux', 'version' => 'SR', 'color' => 'Blanco', 'ownership' => 'company', 'description' => 'Camioneta'];
+        $company = Company::create(['name' => 'Empresa vehicular', 'short_name' => 'EV']);
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $details = ['brand' => 'Toyota', 'model' => 'Hilux', 'version' => 'SR', 'color' => 'Blanco', 'ownership' => 'company', 'description' => 'Camioneta', 'company_id' => $company->id];
         $active = Vehicle::create($details + ['plate' => 'ACT-001']);
         $inactive = Vehicle::create($details + ['plate' => 'INA-001', 'active' => false]);
         $this->assertTrue($active->fresh()->active);
@@ -144,16 +154,17 @@ class InactiveRecordsTest extends TestCase
 
     public function test_vehicle_ownership_is_shown_in_both_lists_and_legacy_records_can_be_classified(): void
     {
-        $operator = User::factory()->create()->assignRole('Operador');
+        $operator = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa legacy', 'short_name' => 'EL']);
         $details = ['brand' => 'Toyota', 'model' => 'Hilux', 'version' => 'SR', 'color' => 'Blanco', 'description' => 'Camioneta'];
         $legacy = Vehicle::create($details + ['plate' => 'OLD-001']);
         Vehicle::create($details + ['plate' => 'PER-001', 'ownership' => 'personal']);
-        Vehicle::create($details + ['plate' => 'EMP-001', 'ownership' => 'company', 'active' => false]);
+        Vehicle::create($details + ['plate' => 'EMP-001', 'ownership' => 'company', 'company_id' => $company->id, 'active' => false]);
 
         Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'vehicles'])
             ->assertSee('Sin clasificar')->assertSeeHtml('<td>Personal</td>')
             ->call('editVehicle', $legacy->id)->assertSet('vehicleOwnership', '')
-            ->set('vehicleOwnership', 'company')->call('saveVehicle')->assertHasNoErrors()
+            ->set('vehicleOwnership', 'company')->set('vehicleCompanyId', (string) $company->id)->call('saveVehicle')->assertHasNoErrors()
             ->assertSeeHtml('<td>De la empresa</td>')
             ->call('createVehicle')->assertSet('vehicleOwnership', '');
         $this->assertSame('company', $legacy->fresh()->ownership);

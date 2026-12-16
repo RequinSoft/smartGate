@@ -159,16 +159,17 @@ class SettingsTest extends TestCase
         $this->assertSame(__FILE__, Settings::hikcentral()['ca_bundle']);
     }
 
-    public function test_hikcentral_configuration_requires_settings_and_integration_permissions(): void
+    public function test_hikcentral_configuration_is_exclusive_to_administrators(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
         $this->actingAs($operator)->get('/integrations')->assertForbidden();
         Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('saveHikcentral')->assertForbidden();
 
-        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
-        Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'integrations'])
-            ->assertDontSee('Guardar configuración')->call('saveHikcentral')->assertForbidden();
+        $importer = User::factory()->create()->givePermissionTo(['integrations.manage', 'settings.manage']);
+        $this->actingAs($importer)->get('/integrations')->assertForbidden();
+        Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'vehicle-events'])
+            ->call('saveHikcentral')->assertForbidden();
         $this->assertDatabaseMissing('settings', ['key' => 'hikcentral_url']);
     }
 

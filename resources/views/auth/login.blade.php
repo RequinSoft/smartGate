@@ -6,7 +6,7 @@
         @if($errors->any())<div class="alert error" role="alert">{{ $errors->first() }}</div>@endif
         <form method="POST" action="{{ url('/login') }}" class="stack">
             @csrf
-            <x-input label="Correo electrónico" name="email" type="email" :value="old('email')" required autofocus autocomplete="username" />
+            <x-input label="Usuario o correo electrónico" name="email" :value="old('email')" required autofocus autocomplete="username" />
             <x-input label="Contraseña" name="password" type="password" required autocomplete="current-password" />
             <button>Iniciar sesión</button>
         </form>

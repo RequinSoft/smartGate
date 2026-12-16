@@ -15,6 +15,8 @@ Route::middleware('guest')->group(function () {
 });
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+    Route::view('/password/change', 'auth.change-password')->name('password.change');
+    Route::post('/password/change', [AuthController::class, 'changePassword'])->middleware('throttle:10,1')->name('password.update');
     Route::get('/reports/movements.csv', ReportController::class)->name('reports.movements');
     Route::get('/vehicles/{vehicle}/photo', VehiclePhotoController::class)->name('vehicles.photo');
     Route::get('/people/{person}/photo', PersonPhotoController::class)->name('people.photo');

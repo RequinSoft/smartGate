@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Movement;
+use App\Models\User;
+use App\Support\CompanyAccess;
 use App\Support\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,9 +24,9 @@ class MovementQuery
         ])->validate();
     }
 
-    public static function build(array $filters): Builder
+    public static function build(array $filters, ?User $user = null): Builder
     {
-        return Movement::with(['person', 'vehicle', 'device', 'reader'])
+        $query = Movement::with(['person', 'vehicle', 'device', 'reader'])
             ->where('occurred_at', '>=', CarbonImmutable::parse($filters['from'], Settings::timezone())->startOfDay()->utc())
             ->where('occurred_at', '<', CarbonImmutable::parse($filters['to'], Settings::timezone())->addDay()->startOfDay()->utc())
             ->when($filters['person'] ?? null, fn ($q, $id) => $q->where('person_id', $id))
@@ -32,5 +34,9 @@ class MovementQuery
             ->when($filters['device'] ?? null, fn ($q, $id) => $q->where('device_id', $id))
             ->when($filters['card'] ?? null, fn ($q, $card) => $q->where('card_number', $card))
             ->orderByDesc('occurred_at')->orderByDesc('id');
+
+        $user ??= auth()->user();
+
+        return $user instanceof User ? app(CompanyAccess::class)->constrainMovements($query, $user) : $query;
     }
 }

@@ -3,69 +3,48 @@
 namespace App\Services;
 
 use App\Models\Movement;
+use App\Support\CompanyAccess;
 use App\Support\HikCentralEventTypes;
 use Generator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 class RecentAccessPassages
 {
-    public const WINDOW_SECONDS = 10;
+    public const PEOPLE_WINDOW_SECONDS = 10;
+
+    public const VEHICLE_WINDOW_SECONDS = 300;
 
     /**
      * @return list<array{movement: Movement, label: string}>
      */
     public function forPanel(bool $showVehicles): array
     {
-        $bursts = $active = [];
-        foreach ($this->readings($showVehicles) as $movement) {
-            $time = $movement->occurred_at->getTimestamp();
-            $atLimit = count($bursts) === 20;
-            // Once all 20 bursts are past the window, no older reading can change them.
-            if ($atLimit && $time < min(array_column($bursts, 'start')) - self::WINDOW_SECONDS) {
-                break;
-            }
-
-            $key = $this->tagAtAccessPoint($movement, $showVehicles);
-            $index = $key !== null ? ($active[$key] ?? null) : null;
-            if ($index === null || $bursts[$index]['start'] - $time > self::WINDOW_SECONDS) {
-                if ($atLimit) {
-                    continue;
-                }
-
-                $index = count($bursts);
-                $bursts[$index] = ['start' => $time, 'first' => $movement, 'valid' => null, 'ambiguous' => false];
-                if ($key !== null) {
-                    $active[$key] = $index;
-                }
-            }
-
-            $burst = &$bursts[$index];
-            $burst['start'] = $time;
-            $burst['first'] = $movement;
-            if ($key !== null && $this->hasValidDirection($movement)) {
-                // We scan newest to oldest. Opposing valid reads at the earliest time have no reliable order.
-                $previous = $burst['valid'];
-                $burst['ambiguous'] = $previous?->occurred_at->equalTo($movement->occurred_at)
-                    && ($burst['ambiguous'] || $previous->direction !== $movement->direction);
-                $burst['valid'] = $movement;
-            }
-            unset($burst);
+        if (! $showVehicles) {
+            return $this->peoplePassages();
         }
 
-        $passages = array_map(function (array $burst): array {
-            $movement = $burst['valid'] ?? $burst['first'];
+        $window = $this->windowSeconds($showVehicles);
+        $readings = [];
+        $passages = [];
+        foreach ($this->readingBatches($showVehicles) as $batch) {
+            array_push($readings, ...$batch->all());
+            $passages = $this->groupReadings($readings, $showVehicles);
+            if (count($passages) >= 20) {
+                $latestPassages = array_slice($passages, -20);
+                $oldestIncluded = $latestPassages[0]['start'];
+                $oldestRead = min(array_map(fn (Movement $reading) => $reading->occurred_at->getTimestamp(), $readings));
+                if ($oldestRead < $oldestIncluded - $window) {
+                    $passages = $latestPassages;
+                    break;
+                }
+            }
+        }
 
-            return ['movement' => $movement, 'label' => match (true) {
-                $burst['ambiguous'] => 'Sentido no determinado',
-                $burst['valid'] !== null => $movement->direction === 'entry' ? 'Entró' : 'Salió',
-                filled($movement->card_number) && HikCentralEventTypes::outcome($movement->event_type) !== 'denied' => 'Sentido no determinado',
-                default => $movement->passage(),
-            }];
-        }, $bursts);
+        $passages = array_slice($passages, -20);
+        usort($passages, fn (array $a, array $b) => [$b['start'], $b['first']->id] <=> [$a['start'], $a['first']->id]);
 
-        usort($passages, fn (array $a, array $b) => [$b['movement']->occurred_at, $b['movement']->id] <=> [$a['movement']->occurred_at, $a['movement']->id]);
-
-        return $passages;
+        return array_map(fn (array $burst) => $this->passage($burst), $passages);
     }
 
     /**
@@ -75,6 +54,7 @@ class RecentAccessPassages
      */
     public function readingsForPassage(Movement $selected, bool $showVehicles): Collection
     {
+        $window = $this->windowSeconds($showVehicles);
         $subject = $showVehicles ? 'vehicle_id' : 'person_id';
         $key = $this->tagAtAccessPoint($selected, $showVehicles);
         $readings = Movement::with(['device', 'reader'])
@@ -82,44 +62,136 @@ class RecentAccessPassages
             ->where('device_id', $selected->device_id)
             ->where($subject, $selected->{$subject})
             ->orderBy('occurred_at')->orderBy('id')
+            ->when(auth()->check(), fn (Builder $query) => app(CompanyAccess::class)->constrainMovements($query, auth()->user()))
             ->get();
         $matching = $readings->filter(fn (Movement $reading) => $this->tagAtAccessPoint($reading, $showVehicles) === $key)->values();
-        $index = $matching->search(fn (Movement $reading) => $reading->id === $selected->id);
-
-        if ($index === false) {
-            return new Collection([$selected]);
+        $passage = [];
+        $anchor = null;
+        $previousTime = null;
+        foreach ($matching as $reading) {
+            $time = $reading->occurred_at->getTimestamp();
+            $baseline = $showVehicles ? $anchor : $previousTime;
+            if ($baseline === null || $time - $baseline > $window) {
+                if (collect($passage)->contains('id', $selected->id)) {
+                    return new Collection($passage);
+                }
+                $passage = [];
+                $anchor = $time;
+            }
+            $passage[] = $reading;
+            $previousTime = $time;
         }
 
-        $from = $to = $index;
-        while ($from > 0 && $matching[$from]->occurred_at->getTimestamp() - $matching[$from - 1]->occurred_at->getTimestamp() <= self::WINDOW_SECONDS) {
-            $from--;
-        }
-        while ($to < $matching->count() - 1 && $matching[$to + 1]->occurred_at->getTimestamp() - $matching[$to]->occurred_at->getTimestamp() <= self::WINDOW_SECONDS) {
-            $to++;
-        }
-
-        return $matching->slice($from, $to - $from + 1)->values();
+        return collect($passage)->contains('id', $selected->id) ? new Collection($passage) : new Collection([$selected]);
     }
 
     /**
-     * @return Generator<int, Movement>
+     * @return Generator<int, Collection<int, Movement>>
      */
-    private function readings(bool $showVehicles): Generator
+    private function readingBatches(bool $showVehicles): Generator
     {
         $query = Movement::with(['vehicle', 'person', 'device', 'reader'])
             ->whereNotNull($showVehicles ? 'vehicle_id' : 'person_id')
             ->latest('occurred_at')->latest('id')->limit(100);
+        if (auth()->check()) {
+            app(CompanyAccess::class)->constrainMovements($query, auth()->user());
+        }
         $last = null;
         do {
             $batch = (clone $query)
                 ->when($last, fn ($q, Movement $last) => $q->whereRowValues(['occurred_at', 'id'], '<', [$last->occurred_at, $last->id]))
                 ->get(['id', 'occurred_at', 'device_id', 'device_reader_id', 'person_id', 'vehicle_id', 'card_number', 'event_type', 'direction', 'location']);
-
-            foreach ($batch as $movement) {
-                yield $movement;
+            if ($batch->isNotEmpty()) {
+                yield $batch;
             }
             $last = $batch->last();
         } while ($batch->count() === 100);
+    }
+
+    /**
+     * People readings retain the existing consecutive-gap grouping behavior.
+     *
+     * @return list<array{movement: Movement, label: string}>
+     */
+    private function peoplePassages(): array
+    {
+        $window = self::PEOPLE_WINDOW_SECONDS;
+        $bursts = $active = [];
+        foreach ($this->readingBatches(false) as $batch) {
+            foreach ($batch as $movement) {
+                $time = $movement->occurred_at->getTimestamp();
+                $atLimit = count($bursts) === 20;
+                if ($atLimit && $time < min(array_column($bursts, 'start')) - $window) {
+                    break 2;
+                }
+
+                $key = $this->tagAtAccessPoint($movement, false);
+                $index = $key !== null ? ($active[$key] ?? null) : null;
+                if ($index === null || $bursts[$index]['start'] - $time > $window) {
+                    if ($atLimit) {
+                        continue;
+                    }
+
+                    $index = count($bursts);
+                    $bursts[$index] = ['start' => $time, 'first' => $movement, 'valid' => null, 'ambiguous' => false];
+                    if ($key !== null) {
+                        $active[$key] = $index;
+                    }
+                }
+
+                $burst = &$bursts[$index];
+                $burst['start'] = $time;
+                $burst['first'] = $movement;
+                if ($key !== null && $this->hasValidDirection($movement)) {
+                    $previous = $burst['valid'];
+                    $burst['ambiguous'] = $previous?->occurred_at->equalTo($movement->occurred_at)
+                        && ($burst['ambiguous'] || $previous->direction !== $movement->direction);
+                    $burst['valid'] = $movement;
+                }
+                unset($burst);
+            }
+        }
+
+        $passages = array_map(fn (array $burst) => $this->passage($burst), $bursts);
+        usort($passages, fn (array $a, array $b) => [$b['movement']->occurred_at->getTimestamp(), $b['movement']->id] <=> [$a['movement']->occurred_at->getTimestamp(), $a['movement']->id]);
+
+        return $passages;
+    }
+
+    /**
+     * @param  list<Movement>  $readings
+     * @return list<array{start: int, first: Movement, valid: ?Movement, ambiguous: bool}>
+     */
+    private function groupReadings(array $readings, bool $showVehicles): array
+    {
+        usort($readings, fn (Movement $a, Movement $b) => [$a->occurred_at->getTimestamp(), $a->id] <=> [$b->occurred_at->getTimestamp(), $b->id]);
+        $window = $this->windowSeconds($showVehicles);
+        $groups = $active = [];
+        foreach ($readings as $movement) {
+            $time = $movement->occurred_at->getTimestamp();
+            $key = $this->tagAtAccessPoint($movement, $showVehicles);
+            $index = $key !== null ? ($active[$key] ?? null) : null;
+            if ($index === null || $time - $groups[$index]['start'] > $window) {
+                $index = count($groups);
+                $groups[$index] = ['start' => $time, 'first' => $movement, 'valid' => null, 'ambiguous' => false];
+                if ($key !== null) {
+                    $active[$key] = $index;
+                }
+            }
+
+            if ($key !== null && $this->hasValidDirection($movement)) {
+                $previous = $groups[$index]['valid'];
+                if ($previous === null) {
+                    $groups[$index]['valid'] = $movement;
+                } elseif ($previous->occurred_at->equalTo($movement->occurred_at) && $previous->direction !== $movement->direction) {
+                    $groups[$index]['ambiguous'] = true;
+                }
+            }
+        }
+
+        usort($groups, fn (array $a, array $b) => $a['start'] <=> $b['start']);
+
+        return $groups;
     }
 
     private function tagAtAccessPoint(Movement $movement, bool $showVehicles): ?string
@@ -140,5 +212,26 @@ class RecentAccessPassages
     {
         return in_array($movement->direction, ['entry', 'exit'], true)
             && (HikCentralEventTypes::outcome($movement->event_type) === 'granted' || $movement->event_type === '5:1');
+    }
+
+    /**
+     * @param  array{first: Movement, valid: ?Movement, ambiguous: bool}  $burst
+     * @return array{movement: Movement, label: string}
+     */
+    private function passage(array $burst): array
+    {
+        $movement = $burst['valid'] ?? $burst['first'];
+
+        return ['movement' => $movement, 'label' => match (true) {
+            $burst['ambiguous'] => 'Sentido no determinado',
+            $burst['valid'] !== null => $movement->direction === 'entry' ? 'Entró' : 'Salió',
+            filled($movement->card_number) && HikCentralEventTypes::outcome($movement->event_type) !== 'denied' => 'Sentido no determinado',
+            default => $movement->passage(),
+        }];
+    }
+
+    private function windowSeconds(bool $showVehicles): int
+    {
+        return $showVehicles ? self::VEHICLE_WINDOW_SECONDS : self::PEOPLE_WINDOW_SECONDS;
     }
 }

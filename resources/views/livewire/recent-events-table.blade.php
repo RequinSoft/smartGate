@@ -28,7 +28,7 @@
                         <h2 id="tag-readings-title">Lecturas de este paso · tag {{ $historyMovement->card_number }}</h2>
                         <button type="button" class="modal-close" wire:click="closeReadings" aria-label="Cerrar">&times;</button>
                     </div>
-                    <p class="muted small">Lecturas del mismo tag, persona y acceso, dentro de la secuencia que se resumió como un solo paso.</p>
+                    <p class="muted small">{{ $showVehicles ? 'Lecturas del mismo tag, vehículo y acceso durante los cinco minutos contados desde la primera lectura.' : 'Lecturas del mismo tag, persona y acceso dentro de la secuencia que se resumió como un solo paso.' }}</p>
                     <div class="table-wrap">
                         <table>
                             <thead><tr><th>Fecha y hora</th><th>Punto de acceso</th><th>Lectura</th></tr></thead>

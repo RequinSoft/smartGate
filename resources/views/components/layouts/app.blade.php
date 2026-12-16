@@ -13,13 +13,13 @@
         <a href="{{ route('vehicle-events') }}" class="brand">Smart<span>Gate</span></a>
         <span class="muted">Control de acceso · Trazabilidad RFID</span>
         @auth
-            <div class="account">{{ auth()->user()->name }}
+            <div class="account">{{ auth()->user()->isHiddenFromInterface() ? 'Administración' : auth()->user()->name }}
                 <form method="POST" action="{{ route('logout') }}">@csrf<button class="secondary">Salir</button></form>
             </div>
         @endauth
     </header>
     <div class="shell">
-        @auth
+        @if(auth()->check() && !auth()->user()->must_change_password)
             <nav aria-label="Menú principal">
                 @foreach(\App\Livewire\Workspace::menuGroupsFor(auth()->user()) as $group => $sections)
                     @php($activeGroup = collect($sections)->contains(fn ($key) => request()->routeIs($key)))
@@ -30,7 +30,7 @@
                         </summary>
                         <div class="nav-links">
                             @foreach($sections as $key)
-                                <a href="{{ route($key) }}" @class(['selected' => request()->routeIs($key)]) @if(request()->routeIs($key)) aria-current="page" @endif>
+                                <a href="{{ route($key) }}" @if(in_array($key, ['summary', 'people-events', 'vehicle-events'], true)) wire:navigate @endif @class(['selected' => request()->routeIs($key)]) @if(request()->routeIs($key)) aria-current="page" @endif>
                                     <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ \App\Livewire\Workspace::MENU_ICONS[\Illuminate\Support\Str::after($key, 'audit-')] ?? \App\Livewire\Workspace::MENU_ICONS['audit'] }}"/></svg>
                                     <span>{{ \App\Livewire\Workspace::SECTIONS[$key][0] }}</span>
                                 </a>
@@ -46,7 +46,7 @@
                 </div>
                 <p class="nav-note">Operaciones auditadas.</p>
             </nav>
-        @endauth
+        @endif
         <main>{{ $slot }}</main>
     </div>
     @livewireScripts

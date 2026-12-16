@@ -77,8 +77,9 @@ class HikCentralSyncTest extends TestCase
     public function test_sync_preferences_require_settings_permission_and_event_types_for_events(): void
     {
         $importer = User::factory()->create()->givePermissionTo('integrations.manage');
-        Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'integrations'])
-            ->assertDontSee('Guardar preferencias')->call('saveHikcentralSync')->assertForbidden();
+        $this->actingAs($importer)->get('/integrations')->assertForbidden();
+        Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'vehicle-events'])
+            ->call('saveHikcentralSync')->assertForbidden();
 
         $admin = User::factory()->create()->assignRole('Administrador');
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'integrations'])
@@ -94,12 +95,12 @@ class HikCentralSyncTest extends TestCase
         $this->assertSame([198914], HikCentralEventTypes::selected());
     }
 
-    public function test_hikcentral_history_shows_the_twenty_latest_results_to_integration_users(): void
+    public function test_hikcentral_history_shows_the_twenty_latest_results_to_administrators(): void
     {
-        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
-        $view = Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'logs-hikcentral'])
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $view = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'logs-hikcentral'])
             ->assertSee('Aún no hay resultados de sincronización registrados.');
-        $this->assertSame(['logs-hikcentral'], Workspace::menuGroupsFor($importer)['Logs']);
+        $this->assertSame(['logs-hikcentral'], Workspace::menuGroupsFor($admin)['Logs']);
 
         Audit::record('hikcentral.sync.completed', properties: ['resource' => 'people', 'manual' => true, 'count' => 12345]);
         for ($i = 0; $i < 18; $i++) {
@@ -110,14 +111,15 @@ class HikCentralSyncTest extends TestCase
         Audit::record('hikcentral.sync.requested');
 
         $view->call('$refresh')->assertSee('Tarjetas asignadas: 3');
-        $this->actingAs($importer)->get('/integrations')->assertOk()->assertSee('Logs de sync de HikCentral')->assertDontSee('hikcentral-sync-result-');
-        $this->actingAs($importer)->get('/logs-hikcentral')->assertOk()->assertSeeInOrder([
+        $this->actingAs($admin)->get('/integrations')->assertOk()->assertSee('Logs de sync de HikCentral')->assertDontSee('hikcentral-sync-result-');
+        $this->actingAs($admin)->get('/logs-hikcentral')->assertOk()->assertSeeInOrder([
             'Últimos intentos de sincronización', 'Grupos', 'Manual', 'Fallido', 'No se pudo conectar con HikCentral.',
             'Tarjetas', 'Automática', 'Completado', 'Tarjetas asignadas: 3', 'Omitidas: 0', 'Fotos guardadas: 0',
         ])->assertDontSee('Personas procesadas: 12345');
         $this->assertSame(20, substr_count($view->html(), 'wire:key="hikcentral-sync-result-'));
 
-        $this->actingAs(User::factory()->create()->assignRole('Operador'))->get('/logs-hikcentral')->assertForbidden();
+        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
+        $this->actingAs($importer)->get('/logs-hikcentral')->assertForbidden();
     }
 
     public function test_automatic_jobs_use_each_saved_interval_and_skip_manual_or_disabled_resources(): void

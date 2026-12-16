@@ -208,6 +208,33 @@ class RfidTest extends TestCase
         }
     }
 
+    public function test_vehicle_readings_within_five_minutes_are_one_passage(): void
+    {
+        $tag = '00042';
+        $vehicle = Vehicle::create(['plate' => 'AUTO-42', 'description' => 'Pickup', 'ownership' => 'personal']);
+        app(RfidService::class)->assign($tag, $this->person->id, $vehicle->id, [], $this->actor);
+        $time = now()->startOfSecond();
+        $record = fn (int $id, int $seconds) => app(RecordMovement::class)->record($this->device, [
+            'serialNo' => $id,
+            'time' => $time->copy()->addSeconds($seconds)->toIso8601String(),
+            'major' => 5,
+            'minor' => 1,
+            'cardNo' => $tag,
+        ]);
+        $first = $record(1, 0);
+        $withinWindow = $record(2, 300);
+        $nextPassage = $record(3, 600);
+
+        Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSeeHtml('wire:key="recent-event-'.$first->id.'"')
+            ->assertDontSeeHtml('wire:key="recent-event-'.$withinWindow->id.'"')
+            ->assertSeeHtml('wire:key="recent-event-'.$nextPassage->id.'"')
+            ->call('showReadings', $first->id)
+            ->assertSeeHtml('wire:key="tag-reading-'.$first->id.'"')
+            ->assertSeeHtml('wire:key="tag-reading-'.$withinWindow->id.'"')
+            ->assertDontSeeHtml('wire:key="tag-reading-'.$nextPassage->id.'"');
+    }
+
     public function test_close_reads_of_the_same_tag_show_the_first_valid_direction_and_keep_the_full_history(): void
     {
         $tag = '00042';

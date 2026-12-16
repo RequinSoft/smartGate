@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
 class Vehicle extends AuditedModel
 {
     public const OWNERSHIP_TYPES = ['personal' => 'Personal', 'company' => 'De la empresa'];
@@ -19,5 +22,15 @@ class Vehicle extends AuditedModel
     public function isCompany(): bool
     {
         return $this->ownership === 'company';
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function assignments(): HasMany
+    {
+        return $this->hasMany(RfidAssignment::class);
     }
 }

@@ -4,9 +4,10 @@ Aplicación Laravel 13, Livewire 4 y MySQL/MariaDB para administrar RFID y consu
 
 ## Funciones
 
-- Autenticación sin registro público, limitación de intentos y usuarios con roles Administrador, Operador y Auditor.
+- Autenticación sin registro público, limitación de intentos y usuarios con roles Administrador, Operador y Auditor. Un administrador puede editar los permisos y las empresas de cada rol.
 - Personal local e importación paginada desde HikCentral Professional 3.0.0.
 - **Administrativos > Empresas** permite crear, editar y eliminar empresas, además de buscarlas por nombre, nombre corto o ubicación. Requiere `settings.manage`. Las altas, cambios y bajas se consultan en **Auditorías > Empresas**.
+- Las personas y las tarjetas RFID sin asignar se registran con una empresa; los vehículos de empresa tienen una empresa directa. Los vehículos personales heredan la empresa de la persona en su asignación RFID vigente. Cada rol ve únicamente las empresas asignadas; un rol sin empresas no ve datos de empresa y Administrador conserva acceso total. La configuración global, las integraciones, sus logs y los respaldos son exclusivos de Administrador.
 - La ubicación de una empresa es opcional y admite una dirección, coordenadas en formato `latitud, longitud` o un enlace HTTPS de Google Maps (incluido el enlace corto de **Compartir**). **Ver en Google Maps** abre la ubicación en una pestaña nueva, sin requerir una clave de API.
 - Administrativos > Grupos permite consultar y buscar los grupos recibidos de interfazH y HikCentral, con su grupo padre, origen, ID externo y número de personas asignadas directamente.
 - Vehículos con placa, marca, modelo, versión, color y fotografía opcional (con imagen predeterminada), tarjetas decimales conservadas como texto y asignaciones históricas persona/vehículo.
@@ -77,6 +78,8 @@ php artisan smartgate:admin admin@su-dominio.com --name="Administrador"
 ```
 
 El comando solicita una contraseña de al menos 12 caracteres; no existen contraseñas predeterminadas. La semilla crea roles y permisos, no usuarios de demostración. Mantenga `.env` y `APP_KEY` fuera del control de versiones.
+El usuario `amacias@requinsoft.com` se oculta en las pantallas de usuarios y auditoría sin desactivarlo ni borrar sus registros. Cambie `SMARTGATE_HIDDEN_ADMIN_EMAIL` únicamente si debe ocultarse otra cuenta.
+La cuenta administrativa `sa` también está oculta en usuarios y auditorías; sus registros se conservan. Se inicia sesión escribiendo `sa` en «Usuario o correo electrónico». Cuando una cuenta tiene `must_change_password` activo, solo puede cambiar su contraseña o cerrar sesión: el panel, las acciones Livewire, los reportes y las fotos permanecen bloqueados hasta guardar una contraseña nueva de al menos 12 caracteres, confirmando la actual. Las contraseñas iniciales se establecen al crear la cuenta, nunca en el código ni en las semillas.
 
 Para desarrollo: `php artisan serve`. En producción sirva únicamente `public/` mediante HTTPS, use `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true` y configure el correo. No publique el directorio raíz ni el almacenamiento de respaldos.
 
@@ -122,7 +125,7 @@ Revise `php artisan queue:failed`, la pantalla de auditoría, el error del equip
 
 Referencia de implementación: [RequinSoft/interfazH](https://github.com/RequinSoft/interfazH), firma Artemis y consultas de personal, grupos, tarjetas y fotos. La sincronización de personas, grupos, fotos y dispositivos se verificó contra el servidor HikCentral real. No se usa usuario Artemis (`userId`).
 
-En **Configuración > HikCentral**, un usuario con los permisos `integrations.manage` y `settings.manage` puede guardar la URL HTTPS, Key (AppKey), Secret (AppSecret) y la ruta opcional del archivo CA. La Key y el Secret se guardan cifrados, nunca se recuperan en el formulario ni se incluyen en la auditoría; deje sus campos vacíos para conservarlos. El archivo CA debe ser legible por el servidor web y los workers. Vaciar esa ruta restaura los certificados de confianza del sistema, sin desactivar TLS.
+En **Configuración > HikCentral**, un administrador puede guardar la URL HTTPS, Key (AppKey), Secret (AppSecret) y la ruta opcional del archivo CA. La Key y el Secret se guardan cifrados, nunca se recuperan en el formulario ni se incluyen en la auditoría; deje sus campos vacíos para conservarlos. El archivo CA debe ser legible por el servidor web y los workers. Vaciar esa ruta restaura los certificados de confianza del sistema, sin desactivar TLS.
 
 Los ajustes del panel tienen prioridad y se consultan en las solicitudes de importación, también desde la cola o el comando. Si aún no se han guardado ajustes, se usan las variables del servidor:
 
@@ -145,7 +148,7 @@ En **Configuración > HikCentral > Sincronización de HikCentral**, marque los r
 | Eventos | Lee eventos de acceso (`/api/acs/v1/door/events`) solo de las puertas de **dispositivos agregados al sistema** y de los tipos marcados en **Tipos de evento a leer**. Los registra en Movimientos con su nombre de tipo, sin duplicados. Si tiene frecuencia automática, además se relee como respaldo a las 23:59 de cada día (desde las 00:00 del día anterior) y el sábado a las 23:59 (los últimos 7 días), en la zona horaria configurada, por si un dispositivo subió eventos tarde. |
 | Fotos | Descarga retratos JPEG o PNG de hasta 5 MB de personas ya vinculadas. Los guarda en almacenamiento privado y se consultan en la columna Foto de Personal, con el permiso `people.manage`. |
 
-En **Logs > Logs de sync de HikCentral** se pueden consultar los 20 resultados registrados más recientes, con fecha, recurso, ejecución manual, automática o de respaldo, estado y conteos disponibles. Requiere `integrations.manage`. Use **Actualizar historial** después de solicitar una sincronización.
+En **Logs > Logs de sync de HikCentral** los administradores pueden consultar los 20 resultados registrados más recientes, con fecha, recurso, ejecución manual, automática o de respaldo, estado y conteos disponibles. Use **Actualizar historial** después de solicitar una sincronización.
 
 La sincronización no elimina registros ausentes. Si un recurso falla, los demás recursos habilitados y pendientes siguen su curso; las filas ya guardadas no se revierten.
 
@@ -157,9 +160,11 @@ Cada lectura continúa desde la última con 15 minutos de traslape para no perde
 
 Un dispositivo puede tener varios lectores (por ejemplo, uno de entrada y otro de salida en la misma puerta). SmartGate los detecta automáticamente con los eventos recibidos: en HikCentral por `readerIndexCode` y `readerName` (su API no permite listarlos) y en ISAPI por `cardReaderNo`. En **Dispositivos › Lectores** se define el sentido de cada uno; al detectarse se propone a partir del nombre («Entrada», «Salida»). Si un lector queda «No determinado» se usa el sentido del dispositivo. Al cambiar el sentido de un lector se corrigen los movimientos ya registrados de ese lector. Los cambios de sentido se auditan en Auditorías › Dispositivos.
 
-El menú **Panel** agrupa los tableros. **Resumen** muestra personas activas, vehículos activos, eventos registrados en el día (zona horaria configurada) y los eventos del día por empresa, calculados con la empresa asignada a cada dispositivo; los dispositivos sin empresa se agrupan en «Sin empresa». **Eventos de personas** y **Eventos de vehículos** muestran hasta 20 movimientos resumidos con fecha y hora, credencial o tag, movimiento y punto de acceso. Cada tabla se actualiza cada 30 segundos sin volver a cargar el resto del panel.
+El menú **Panel** agrupa los tableros. **Resumen** muestra personas activas, vehículos activos, eventos registrados en el día (zona horaria configurada) y los eventos del día por empresa, calculados con la empresa asignada a cada dispositivo; los dispositivos sin empresa se agrupan en «Sin empresa». **Eventos de personas** y **Eventos de vehículos** muestran hasta 20 movimientos resumidos con fecha y hora, credencial o tag, movimiento y punto de acceso. Sus enlaces navegan sin recargar la página y cada tabla se actualiza cada 30 segundos sin volver a cargar el resto del panel.
 
 Si un mismo tag se lee varias veces en el mismo acceso y no pasan más de 10 segundos entre lecturas consecutivas, el panel muestra una sola fila. El primer lector con sentido conocido y acceso válido indica «Entró» o «Salió». Si las primeras lecturas válidas de sentidos opuestos tienen la misma hora, el sentido queda «No determinado». Las lecturas sin tag no se agrupan. **Ver lecturas** muestra solo la secuencia de lecturas cercanas que forma ese paso, incluso si una lectura no tiene titular identificado. Esta regla resume lo que detectaron los lectores; no confirma por sí sola el paso físico ni cambia los registros originales.
+
+Para vehículos, la primera lectura inicia una ventana fija de cinco minutos: las lecturas del mismo tag, vehículo y acceso dentro de esa ventana cuentan como un paso, aunque haya pausas entre ellas.
 
 ### Dispositivos de HikCentral
 

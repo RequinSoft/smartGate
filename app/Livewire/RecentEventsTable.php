@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Movement;
 use App\Services\RecentAccessPassages;
+use App\Support\CompanyAccess;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
@@ -30,7 +31,7 @@ class RecentEventsTable extends Component
     {
         Gate::authorize('movements.view');
 
-        $this->historyMovementId = Movement::query()
+        $this->historyMovementId = app(CompanyAccess::class)->constrainMovements(Movement::query(), auth()->user())
             ->whereNotNull($this->showVehicles ? 'vehicle_id' : 'person_id')
             ->whereNotNull('card_number')->where('card_number', '<>', '')
             ->findOrFail($movementId)->id;
@@ -48,9 +49,11 @@ class RecentEventsTable extends Component
 
         return view('livewire.recent-events-table', [
             'recentPassages' => app(RecentAccessPassages::class)->forPanel($this->showVehicles),
-            'historyMovement' => $this->historyMovementId === null ? null : Movement::with('reader')->findOrFail($this->historyMovementId),
+            'historyMovement' => $this->historyMovementId === null ? null : app(CompanyAccess::class)
+                ->constrainMovements(Movement::with('reader'), auth()->user())->findOrFail($this->historyMovementId),
             'readings' => $this->historyMovementId === null ? null : app(RecentAccessPassages::class)
-                ->readingsForPassage(Movement::with('reader')->findOrFail($this->historyMovementId), $this->showVehicles),
+                ->readingsForPassage(app(CompanyAccess::class)
+                    ->constrainMovements(Movement::with('reader'), auth()->user())->findOrFail($this->historyMovementId), $this->showVehicles),
         ]);
     }
 }

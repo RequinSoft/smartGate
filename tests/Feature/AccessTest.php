@@ -9,15 +9,19 @@ use App\Models\Group;
 use App\Models\HikCentralDevice;
 use App\Models\Movement;
 use App\Models\Person;
+use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\RfidService;
 use App\Support\Audit;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class AccessTest extends TestCase
@@ -44,6 +48,20 @@ class AccessTest extends TestCase
         $admin = User::factory()->create()->assignRole('Administrador');
         foreach (array_keys(Workspace::SECTIONS) as $section) {
             $this->actingAs($admin)->get('/'.$section)->assertOk();
+        }
+    }
+
+    public function test_panel_links_use_livewire_navigation(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $content = $this->actingAs($admin)->get('/vehicle-events')->assertOk()->getContent();
+
+        $this->assertSame(3, substr_count($content, 'wire:navigate'));
+        foreach (['summary', 'people-events', 'vehicle-events'] as $section) {
+            $this->assertMatchesRegularExpression(
+                '~<a href="'.preg_quote(route($section), '~').'" wire:navigate class="[^"]*"[^>]*>~',
+                $content,
+            );
         }
     }
 
@@ -101,6 +119,7 @@ class AccessTest extends TestCase
     public function test_auditor_can_view_company_history_but_cannot_modify_the_catalog(): void
     {
         $company = Company::create(['name' => 'Empresa local', 'short_name' => 'EL', 'location' => 'Mérida']);
+        $this->assignRoleToCompany('Auditor', $company);
         $auditor = User::factory()->create()->assignRole('Auditor');
         $this->actingAs($auditor)->get('/audit-companies')->assertOk()->assertSee('Empresa local');
         $this->get('/companies')->assertForbidden();
@@ -186,11 +205,15 @@ class AccessTest extends TestCase
 
     public function test_login_and_catalog_audits_show_only_their_own_history(): void
     {
+        $company = Company::create(['name' => 'Empresa de auditoría', 'short_name' => 'EA']);
+        $this->assignRoleToCompany('Auditor', $company);
         $auditor = User::factory()->create()->assignRole('Auditor');
-        $person = Person::create(['name' => 'Persona archivada', 'employee_number' => 'P-100', 'active' => true]);
+        $person = Person::create(['name' => 'Persona archivada', 'employee_number' => 'P-100', 'active' => true, 'company_id' => $company->id]);
         $person->update(['active' => false]);
         $person->update(['active' => true]);
-        Group::create(['name' => 'Organización de prueba', 'source' => 'interfaceh', 'external_id' => 54]);
+        $group = Group::create(['name' => 'Organización de prueba', 'source' => 'interfaceh', 'external_id' => 54]);
+        $person->update(['group_id' => $group->id]);
+        User::factory()->create(['email' => 'failed-login@example.com'])->assignRole('Auditor');
         Audit::record('auth.login', $auditor);
         Audit::record('auth.logout', $auditor);
         Audit::record('auth.failed', properties: ['email' => 'failed-login@example.com']);
@@ -206,11 +229,13 @@ class AccessTest extends TestCase
             ->assertSee('Organización de prueba')->assertDontSee('Persona archivada');
         $this->get('/audit-users')->assertOk()->assertDontSee('auth.login')->assertDontSee('auth.logout');
         $this->get('/audit')->assertOk()
-            ->assertSee('backup.requested')->assertSee('failed-login@example.com')->assertSee('Persona archivada');
+            ->assertDontSee('backup.requested')->assertSee('failed-login@example.com')->assertSee('Persona archivada');
     }
 
     public function test_role_audit_reuses_user_history_but_excludes_edits_without_role_changes(): void
     {
+        $company = Company::create(['name' => 'Empresa de roles', 'short_name' => 'ER']);
+        $this->assignRoleToCompany('Auditor', $company);
         $auditor = User::factory()->create()->assignRole('Auditor');
         Audit::record('user.saved', $auditor, ['before' => null, 'after' => ['role' => 'Auditor', 'name' => 'Alta de rol']]);
         Audit::record('user.saved', $auditor, [
@@ -228,15 +253,136 @@ class AccessTest extends TestCase
         $this->get('/audit-users')->assertOk()->assertSee('Solo cambia el nombre');
     }
 
+    public function test_admin_can_edit_role_permissions_and_company_data_is_isolated(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $alpha = Company::create(['name' => 'Empresa Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Empresa Beta', 'short_name' => 'BE']);
+        $operatorRole = Role::findByName('Operador', 'web');
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'users'])
+            ->call('editRole', $operatorRole->id)
+            ->set('rolePermissions', ['people.manage', 'vehicles.manage', 'rfid.manage', 'devices.manage', 'movements.view', 'reports.export', 'audit.view', 'settings.manage'])
+            ->set('roleCompanyIds', [(string) $alpha->id])
+            ->call('saveRole')->assertHasNoErrors()->assertSet('showRoleModal', false);
+
+        $this->assertDatabaseHas('company_role', ['company_id' => $alpha->id, 'role_id' => $operatorRole->id]);
+        $this->assertDatabaseMissing('company_role', ['company_id' => $beta->id, 'role_id' => $operatorRole->id]);
+        $this->assertTrue($operatorRole->fresh()->hasPermissionTo('devices.manage'));
+
+        $personAlpha = Person::create(['name' => 'Ana Alfa', 'employee_number' => 'A-1', 'company_id' => $alpha->id]);
+        Person::create(['name' => 'Bea Beta', 'employee_number' => 'B-1', 'company_id' => $beta->id]);
+        Vehicle::create(['plate' => 'ALFA-1', 'ownership' => 'company', 'company_id' => $alpha->id, 'description' => 'Alfa']);
+        Vehicle::create(['plate' => 'BETA-1', 'ownership' => 'company', 'company_id' => $beta->id, 'description' => 'Beta']);
+        $personalAlpha = Vehicle::create(['plate' => 'PERSONAL-ALFA', 'ownership' => 'personal', 'description' => 'Personal Alfa']);
+        $personalBeta = Vehicle::create(['plate' => 'PERSONAL-BETA', 'ownership' => 'personal', 'description' => 'Personal Beta']);
+        app(RfidService::class)->assign('ALFA-TAG', $personAlpha->id, $personalAlpha->id, [], $admin);
+        app(RfidService::class)->assign('BETA-TAG', Person::where('employee_number', 'B-1')->value('id'), $personalBeta->id, [], $admin);
+        Device::create(['name' => 'Acceso Alfa', 'model' => 'Test', 'company_id' => $alpha->id]);
+        Device::create(['name' => 'Acceso Beta', 'model' => 'Test', 'company_id' => $beta->id]);
+
+        $operator = User::factory()->create()->assignRole('Operador');
+        $this->actingAs($operator)->get('/people')->assertOk()->assertSee('Ana Alfa')->assertDontSee('Bea Beta');
+        $this->get('/vehicles')->assertOk()->assertSee('ALFA-1')->assertSee('PERSONAL-ALFA')
+            ->assertDontSee('BETA-1')->assertDontSee('PERSONAL-BETA');
+        $this->get('/devices')->assertOk()->assertSee('Acceso Alfa')->assertDontSee('Acceso Beta');
+        $this->get('/companies')->assertOk()->assertSee('Empresa Alfa')->assertDontSee('Empresa Beta');
+    }
+
+    public function test_rfid_tags_are_company_scoped_and_unassigned_tags_can_be_registered_to_a_company(): void
+    {
+        $alpha = Company::create(['name' => 'Empresa Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Empresa Beta', 'short_name' => 'BE']);
+        $this->assignRoleToCompany('Operador', $alpha);
+        RfidTag::create(['number' => '1001', 'company_id' => $alpha->id]);
+        RfidTag::create(['number' => '2002', 'company_id' => $beta->id]);
+        $person = Person::create(['name' => 'Persona Alfa', 'employee_number' => 'A-1', 'company_id' => $alpha->id]);
+        $operator = User::factory()->create()->assignRole('Operador');
+
+        $this->actingAs($operator)->get('/rfid-tags')->assertOk()->assertSee('1001')->assertDontSee('2002');
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'rfid-tags'])
+            ->call('createRfid')->assertSet('rfidCompanyId', (string) $alpha->id)
+            ->set('number', '003003')->call('saveRfid')->assertHasNoErrors();
+        $this->assertDatabaseHas('rfid_tags', ['number' => '003003', 'company_id' => $alpha->id]);
+
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'rfid'])
+            ->set('number', '2002')->set('personId', (string) $person->id)
+            ->call('assign')->assertHasErrors('number');
+        $this->assertDatabaseMissing('rfid_assignments', ['rfid_tag_id' => RfidTag::where('number', '2002')->value('id')]);
+    }
+
+    public function test_role_without_companies_has_no_company_data_and_developer_account_is_hidden(): void
+    {
+        $operator = User::factory()->create()->assignRole('Operador');
+        Person::create(['name' => 'Persona sin acceso', 'employee_number' => 'X-1']);
+        $developer = User::factory()->create([
+            'name' => 'Cuenta de desarrollo',
+            'email' => config('smartgate.hidden_admin_email'),
+        ])->assignRole('Administrador');
+        Audit::record('auth.login', $developer);
+        Audit::record('auth.failed', properties: ['email' => mb_strtoupper($developer->email)]);
+
+        $this->actingAs($operator)->get('/people')->assertOk()->assertDontSee('Persona sin acceso');
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->actingAs($admin)->get('/users')->assertOk()->assertDontSee('Cuenta de desarrollo')->assertDontSee($developer->email);
+        $this->get('/audit')->assertOk()->assertDontSee('Cuenta de desarrollo')->assertDontSee($developer->email);
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'users'])
+            ->call('editUser', $developer->id)->assertNotFound();
+
+        $this->assertTrue($developer->fresh()->hasRole('Administrador'));
+    }
+
+    public function test_global_configuration_sections_and_actions_are_admin_only(): void
+    {
+        $company = Company::create(['name' => 'Empresa Alfa', 'short_name' => 'AL']);
+        $role = Role::findByName('Operador', 'web');
+        $role->syncPermissions(['integrations.manage', 'backups.manage', 'settings.manage', 'movements.view']);
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+        $operator = User::factory()->create()->assignRole($role);
+
+        $this->actingAs($operator);
+        foreach (['integrations', 'logs-hikcentral', 'interfaceh', 'backups', 'smtp', 'timezone'] as $section) {
+            $this->get('/'.$section)->assertForbidden();
+        }
+        $this->assertArrayNotHasKey('Configuración', Workspace::menuGroupsFor($operator));
+        $this->assertArrayNotHasKey('Logs', Workspace::menuGroupsFor($operator));
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'summary'])
+            ->call('syncHikcentralNow')->assertForbidden();
+    }
+
+    public function test_person_and_vehicle_photos_are_company_scoped(): void
+    {
+        Storage::fake('local');
+        $company = Company::create(['name' => 'Empresa visible', 'short_name' => 'EV']);
+        $otherCompany = Company::create(['name' => 'Empresa restringida', 'short_name' => 'ER']);
+        $this->assignRoleToCompany('Operador', $company);
+        Storage::disk('local')->put('people/visible.jpg', 'photo');
+        Storage::disk('local')->put('people/restricted.jpg', 'photo');
+        Storage::disk('local')->put('vehicles/visible.jpg', 'photo');
+        Storage::disk('local')->put('vehicles/restricted.jpg', 'photo');
+        $person = Person::create(['name' => 'Visible', 'employee_number' => 'V-1', 'company_id' => $company->id, 'hikcentral_photo_path' => 'people/visible.jpg']);
+        $restrictedPerson = Person::create(['name' => 'Restringida', 'employee_number' => 'R-1', 'company_id' => $otherCompany->id, 'hikcentral_photo_path' => 'people/restricted.jpg']);
+        $vehicle = Vehicle::create(['plate' => 'VISIBLE-1', 'ownership' => 'company', 'company_id' => $company->id, 'description' => 'Visible', 'photo_path' => 'vehicles/visible.jpg']);
+        $restrictedVehicle = Vehicle::create(['plate' => 'RESTRICTED-1', 'ownership' => 'company', 'company_id' => $otherCompany->id, 'description' => 'Restricted', 'photo_path' => 'vehicles/restricted.jpg']);
+        $operator = User::factory()->create()->assignRole('Operador');
+
+        $this->actingAs($operator)->get(route('people.photo', $person))->assertOk();
+        $this->get(route('people.photo', $restrictedPerson))->assertNotFound();
+        $this->get(route('vehicles.photo', $vehicle))->assertOk();
+        $this->get(route('vehicles.photo', $restrictedVehicle))->assertNotFound();
+    }
+
     public function test_person_vehicle_user_and_device_forms_persist_and_audit(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa de personal', 'short_name' => 'EP']);
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'people'])
             ->set('name', 'María Pérez')->set('number', '00123')->set('department', 'Operaciones')
             ->call('savePerson')->assertHasNoErrors();
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
             ->set('plate', 'abc-123')->set('vehicleBrand', 'Toyota')->set('vehicleModel', 'Hilux')
-            ->set('vehicleVersion', 'SR')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'company')->call('saveVehicle')->assertHasNoErrors();
+            ->set('vehicleVersion', 'SR')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'company')
+            ->set('vehicleCompanyId', (string) $company->id)->call('saveVehicle')->assertHasNoErrors();
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
             ->set('name', 'Acceso norte')->set('model', 'DS-K1T341CMFW')->set('baseUrl', 'https://192.0.2.10')
             ->set('username', 'device-user')->set('password', 'device-super-secret')->set('location', 'Norte')
@@ -286,7 +432,7 @@ class AccessTest extends TestCase
         Movement::create(['device_id' => $second->fresh()->device_id, 'occurred_at' => now()->startOfDay()->subSecond(), 'external_id' => 'c'] + $row);
         Person::create(['employee_number' => '1', 'name' => 'Activa']);
         Person::create(['employee_number' => '2', 'name' => 'Baja', 'active' => false]);
-        Vehicle::create(['plate' => 'A-1', 'description' => 'Uno', 'ownership' => 'company']);
+        Vehicle::create(['plate' => 'A-1', 'description' => 'Uno', 'ownership' => 'company', 'company_id' => $alpha->id]);
 
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'summary'])
             ->assertViewHas('summary', fn (array $summary) => $summary['active_people'] === 1 && $summary['active_vehicles'] === 1
@@ -341,6 +487,7 @@ class AccessTest extends TestCase
     {
         Storage::fake('local');
         $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa de vehículos', 'short_name' => 'EV']);
         $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
             ->assertDontSee('vehicle-modal-title')
             ->call('createVehicle')->assertSet('showVehicleModal', true)->assertSee('Añadir vehículo')
@@ -355,6 +502,7 @@ class AccessTest extends TestCase
         $component->call('editVehicle', $vehicle->id)->assertSet('showVehicleModal', true)->assertSet('plate', 'ABC-123')->assertSet('vehicleOwnership', 'personal')
             ->set('vehicleOwnership', 'invalid')->call('saveVehicle')->assertHasErrors(['vehicleOwnership'])
             ->set('vehicleOwnership', 'company')
+            ->set('vehicleCompanyId', (string) $company->id)
             ->set('vehicleColor', 'Gris')->set('vehiclePhoto', UploadedFile::fake()->image('vehicle.jpg'))
             ->call('saveVehicle')->assertSet('showVehicleModal', false);
         $vehicle->refresh();
@@ -366,5 +514,13 @@ class AccessTest extends TestCase
         $this->actingAs($admin)->get(route('vehicles.photo', $vehicle))->assertOk()->assertHeader('content-type', 'image/jpeg');
         $auditor = User::factory()->create()->assignRole('Auditor');
         $this->actingAs($auditor)->get(route('vehicles.photo', $vehicle))->assertForbidden();
+    }
+
+    private function assignRoleToCompany(string $roleName, Company $company): void
+    {
+        DB::table('company_role')->insert([
+            'role_id' => Role::findByName($roleName, 'web')->id,
+            'company_id' => $company->id,
+        ]);
     }
 }

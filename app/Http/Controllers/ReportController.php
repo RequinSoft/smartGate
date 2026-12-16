@@ -17,10 +17,10 @@ class ReportController extends Controller
         $filters = MovementQuery::filters($request->query());
         Audit::record('report.export', properties: ['filters' => $filters]);
 
-        return response()->streamDownload(function () use ($filters) {
+        return response()->streamDownload(function () use ($filters, $request) {
             $stream = fopen('php://output', 'w');
             fputcsv($stream, ['Fecha ('.Settings::timezone().')', 'Persona', 'Empleado', 'Vehículo', 'RFID', 'Dispositivo', 'Ubicación', 'Sentido configurado', 'Tipo de evento'], escape: '');
-            foreach (MovementQuery::build($filters)->lazy(500) as $movement) {
+            foreach (MovementQuery::build($filters, $request->user())->lazy(500) as $movement) {
                 $values = [
                     Settings::local($movement->occurred_at),
                     $movement->person?->name ?? 'Sin identificar', $movement->employee_number,

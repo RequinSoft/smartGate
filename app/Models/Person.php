@@ -17,6 +17,11 @@ class Person extends AuditedModel
         return $this->belongsTo(Group::class);
     }
 
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
     public function assignments(): HasMany
     {
         return $this->hasMany(RfidAssignment::class);

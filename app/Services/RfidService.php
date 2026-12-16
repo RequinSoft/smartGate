@@ -10,6 +10,7 @@ use App\Models\RfidAssignment;
 use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Support\CompanyAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -46,6 +47,23 @@ class RfidService
             if ($person && ! $person->active) {
                 throw ValidationException::withMessages(['personId' => 'La persona está inactiva.']);
             }
+            if (! $actor->hasRole('Administrador')) {
+                $access = app(CompanyAccess::class);
+                if ($person && ! $access->canAccessCompany($actor, $person->company_id)) {
+                    throw ValidationException::withMessages(['personId' => 'No tiene acceso a la empresa de la persona.']);
+                }
+                if ($vehicle?->isCompany() && ! $access->canAccessCompany($actor, $vehicle->company_id)) {
+                    throw ValidationException::withMessages(['vehicleId' => 'No tiene acceso a la empresa del vehículo.']);
+                }
+                if ($vehicle?->isPersonal() && $person && ! $vehicle->assignments()
+                    ->whereNull('revoked_at')->whereHas('person', fn ($query) => $query->where('company_id', $person->company_id))
+                    ->exists() && $vehicle->assignments()->whereNull('revoked_at')->exists()) {
+                    throw ValidationException::withMessages(['vehicleId' => 'El vehículo personal ya está vinculado a otra empresa.']);
+                }
+                if (! $access->constrainRfidTags(RfidTag::query(), $actor)->whereKey($tag->id)->exists()) {
+                    throw ValidationException::withMessages(['number' => 'No tiene acceso al RFID seleccionado.']);
+                }
+            }
             if (RfidAssignment::where('active_tag_id', $tag->id)->exists()) {
                 throw ValidationException::withMessages(['number' => 'El RFID ya tiene una asignación activa.']);
             }
@@ -67,9 +85,20 @@ class RfidService
             if (Provisioning::whereIn('rfid_assignment_id', $history)->where('operation', 'delete')->where('status', '!=', 'applied')->exists()) {
                 throw ValidationException::withMessages(['number' => 'Hay revocaciones pendientes en los dispositivos. No se puede reutilizar el RFID.']);
             }
+            $assignmentCompanyId = $person?->company_id ?? $vehicle?->company_id;
+            if ($tag->company_id !== null && $assignmentCompanyId !== null
+                && $tag->company_id !== $assignmentCompanyId && ! $actor->hasRole('Administrador')) {
+                throw ValidationException::withMessages(['number' => 'El RFID pertenece a otra empresa.']);
+            }
             $devices = Device::whereIn('id', $deviceIds)->where('write_enabled', true)->get();
             if ($devices->count() !== count(array_unique($deviceIds))) {
                 throw ValidationException::withMessages(['deviceIds' => 'Seleccione solamente dispositivos habilitados para escritura.']);
+            }
+            if (! $actor->hasRole('Administrador') && $devices->contains(fn (Device $device) => ! app(CompanyAccess::class)->canAccessCompany($actor, $device->company_id))) {
+                throw ValidationException::withMessages(['deviceIds' => 'No tiene acceso a uno o más dispositivos seleccionados.']);
+            }
+            if ($assignmentCompanyId !== null && $tag->company_id !== $assignmentCompanyId) {
+                $tag->update(['company_id' => $assignmentCompanyId]);
             }
             $assignment = RfidAssignment::create([
                 'rfid_tag_id' => $tag->id, 'active_tag_id' => $tag->id,
