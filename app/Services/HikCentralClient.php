@@ -53,15 +53,39 @@ class HikCentralClient
 
     public function post(string $path, array $body): array
     {
-        $data = $this->request($path, $body)->json();
-        if (! is_array($data) || (string) ($data['code'] ?? '') !== '0' || ! is_array($data['data'] ?? null)) {
+        $data = $this->responseData($this->request($path, $body));
+        if (! is_array($data)) {
+            throw new HikCentralResponseException;
+        }
+
+        return $data;
+    }
+
+    public function createPerson(array $body): string
+    {
+        $userId = trim((string) (Settings::hikcentral()['user_id'] ?? ''));
+        if ($userId === '' || preg_match('/[\x00-\x1F\x7F]/', $userId)) {
+            throw new RuntimeException('Configure el usuario de HikCentral (userId) en Configuración > HikCentral.');
+        }
+        $data = $this->responseData($this->request(config('hikvision.hikcentral.person_add_path'), $body, userId: $userId));
+        if (! is_string($data) || trim($data) === '') {
+            throw new HikCentralResponseException;
+        }
+
+        return $data;
+    }
+
+    private function responseData(Response $response): mixed
+    {
+        $data = $response->json();
+        if (! is_array($data) || ! is_scalar($data['code'] ?? null) || (string) $data['code'] !== '0') {
             throw new HikCentralResponseException(
                 is_array($data) && is_scalar($data['code'] ?? null) ? (string) $data['code'] : null,
                 is_array($data) && is_string($data['msg'] ?? null) ? $data['msg'] : null,
             );
         }
 
-        return $data['data'];
+        return $data['data'] ?? null;
     }
 
     public function rows(string $path, array $filters = []): Generator
@@ -112,7 +136,7 @@ class HikCentralClient
         return $body;
     }
 
-    private function request(string $path, array $body, bool $stream = false): Response
+    private function request(string $path, array $body, bool $stream = false, ?string $userId = null): Response
     {
         $config = Settings::hikcentral();
         if (! $config['url'] || ! $config['key'] || ! $config['secret']) {
@@ -131,6 +155,9 @@ class HikCentralClient
             'x-ca-signature' => $signature,
             'x-ca-signature-headers' => 'x-ca-key',
         ];
+        if ($userId !== null) {
+            $headers['userId'] = $userId;
+        }
 
         $tls = ['verify' => $config['ca_bundle'] ?: true];
         $pin = $config['tls_pin'] ?? null;

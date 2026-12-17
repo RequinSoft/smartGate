@@ -20,7 +20,9 @@ Artisan::command('smartgate:admin {email} {--name=Administrador}', function () {
         'email' => 'required|email|unique:users,email', 'password' => 'required|string|min:12|max:128',
     ])->validate();
     DB::transaction(function () use ($password) {
-        (new RoleSeeder)->run();
+        if (! User::exists()) {
+            (new RoleSeeder)->run();
+        }
         $user = User::create(['name' => $this->option('name'), 'email' => $this->argument('email'), 'password' => $password]);
         $user->assignRole('Administrador');
         Audit::record('admin.created', $user);

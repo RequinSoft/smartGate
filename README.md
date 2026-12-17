@@ -35,6 +35,14 @@ sudo deploy/install.sh --create-db --admin-email admin@su-dominio.com --domain s
 
 Opciones principales: `--dir`, `--repo`, `--branch`, `--web-user`, `--db-host/--db-name/--db-user/--db-password`, `--https`, `--install-packages`, `--skip-apache` y `--skip-supervisor`. Ejecute `deploy/install.sh --help` para la lista completa.
 
+Para crear la primera cuenta después de instalar, sin reinstalar ni modificar `.env`, migraciones, Apache o Supervisor:
+
+```bash
+sudo deploy/install.sh --create-admin --admin-email admin@su-dominio.com --admin-name "Administrador"
+```
+
+Este modo reutiliza `smartgate:admin` y solicita la contraseña de forma interactiva (mínimo 12 caracteres). La cuenta tiene el rol Administrador y es visible, salvo si usa un identificador reservado. No reemplaza cuentas existentes ni restablece permisos de roles cuando ya hay usuarios. Use `--dir` y `--web-user` si la ruta o el usuario de PHP son distintos.
+
 ### Actualización de un servidor existente
 
 1. En una ventana de mantenimiento, ponga el sitio en mantenimiento con `sudo -u www-data php artisan down` **antes de copiar o cambiar el código**, y pause el programador y el worker. Use el usuario web y los servicios que correspondan a su servidor. Guarde y verifique un respaldo de la base de datos, `.env`, `storage/` y la versión anterior.
@@ -79,6 +87,7 @@ php artisan smartgate:admin admin@su-dominio.com --name="Administrador"
 
 El comando solicita una contraseña de al menos 12 caracteres; no existen contraseñas predeterminadas. La semilla crea roles y permisos, no usuarios de demostración. Mantenga `.env` y `APP_KEY` fuera del control de versiones.
 El usuario `amacias@requinsoft.com` se oculta en las pantallas de usuarios y auditoría sin desactivarlo ni borrar sus registros. Cambie `SMARTGATE_HIDDEN_ADMIN_EMAIL` únicamente si debe ocultarse otra cuenta.
+La tabla `users` incluye el booleano `visible` (predeterminado: `true`). Una cuenta con `visible = false` no aparece ni puede editarse desde la tabla de usuarios, pero conserva su inicio de sesión y permisos. La migración marca como no visibles las cuentas reservadas existentes; su ocultamiento previo en usuarios y auditorías se mantiene.
 La cuenta administrativa `sa` también está oculta en usuarios y auditorías; sus registros se conservan. Se inicia sesión escribiendo `sa` en «Usuario o correo electrónico». Cuando una cuenta tiene `must_change_password` activo, solo puede cambiar su contraseña o cerrar sesión: el panel, las acciones Livewire, los reportes y las fotos permanecen bloqueados hasta guardar una contraseña nueva de al menos 12 caracteres, confirmando la actual. Las contraseñas iniciales se establecen al crear la cuenta, nunca en el código ni en las semillas.
 
 Para desarrollo: `php artisan serve`. En producción sirva únicamente `public/` mediante HTTPS, use `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true` y configure el correo. No publique el directorio raíz ni el almacenamiento de respaldos.
@@ -123,7 +132,7 @@ Revise `php artisan queue:failed`, la pantalla de auditoría, el error del equip
 
 ## HikCentral Professional 3.0.0
 
-Referencia de implementación: [RequinSoft/interfazH](https://github.com/RequinSoft/interfazH), firma Artemis y consultas de personal, grupos, tarjetas y fotos. La sincronización de personas, grupos, fotos y dispositivos se verificó contra el servidor HikCentral real. No se usa usuario Artemis (`userId`).
+Referencia de implementación: [RequinSoft/interfazH](https://github.com/RequinSoft/interfazH), firma Artemis y consultas de personal, grupos, tarjetas y fotos. La sincronización de personas, grupos, fotos y dispositivos se verificó contra el servidor HikCentral real. Las consultas no usan usuario Artemis (`userId`); el alta de vehículos sí lo envía.
 
 En **Configuración > HikCentral**, un administrador puede guardar la URL HTTPS, Key (AppKey), Secret (AppSecret) y la ruta opcional del archivo CA. La Key y el Secret se guardan cifrados, nunca se recuperan en el formulario ni se incluyen en la auditoría; deje sus campos vacíos para conservarlos. El archivo CA debe ser legible por el servidor web y los workers. Vaciar esa ruta restaura los certificados de confianza del sistema, sin desactivar TLS.
 
@@ -183,6 +192,14 @@ Si las solicitudes permanecen en cola sin resultados, confirme que esté activo 
 HikCentral suele presentar un certificado autofirmado emitido para `127.0.0.1`. En lugar de desactivar la verificación como TGuard, use **Obtener huella** y guarde la configuración: SmartGate fija la llave pública (`sha256//...`, también `HIKCENTRAL_TLS_PIN`) y aborta antes de enviar la solicitud firmada si el servidor presenta otra llave. Si HikCentral renueva su certificado, vuelva a obtener la huella.
 
 ### Grupo de vehículos
+
+Al sincronizar **Personas** o **Grupos**, los registros de HikCentral en el grupo de vehículos y sus subgrupos se incorporan al catálogo de vehículos. Si HikCentral devuelve nombre y apellido separados, se usan como placa y modelo; de lo contrario se usa el nombre completo como placa y se deja el modelo vacío. La placa se normaliza a mayúsculas. Se vinculan por ID de HikCentral y no se sobrescriben los datos de vehículos existentes. Una placa ya vinculada a otro ID detiene la sincronización para resolver el conflicto. Los vehículos importados quedan sin clasificar y sin empresa: solo Administrador puede verlos hasta que complete su clasificación y empresa o responsable. Sus RFID se procesan por separado en la sincronización de Tarjetas.
+
+Al crear un vehículo en SmartGate (personal o de empresa), se registra como persona mediante `/api/resource/v1/person/single/add`: la placa normalizada se envía como `personCode` y `personGivenName`, el modelo como `personFamilyName` y el grupo configurado como `orgIndexCode`. Es obligatorio seleccionar un RFID existente y disponible; su número se envía como `cards: [{"cardNo": "..."}]`, conservando ceros iniciales. Configure también **Usuario de HikCentral (userId)** en la misma pantalla (o `HIKCENTRAL_USER_ID` cuando no hay configuración guardada). No se envían fotografías ni huellas. La vigencia empieza al crear el registro y termina diez años después.
+
+El RFID debe pertenecer a una empresa autorizada, no estar inactivo, asignado ni reservado para otro vehículo; en vehículos de empresa debe ser de esa misma empresa o no tener empresa. Al confirmar el alta queda reservado mediante `vehicles.hikcentral_rfid_tag_id`, para impedir enviarlo o asignarlo a otro titular. Esta reserva no sustituye la asignación local: desde **Asignaciones RFID** se puede asignar al mismo vehículo, con persona responsable si es personal, conservando las reglas existentes.
+
+El alta es síncrona: sin grupo vigente, usuario, conexión o respuesta válida con ID, el vehículo no se guarda en SmartGate y el formulario muestra el error. El ID confirmado se conserva en `vehicles.hikcentral_person_id`. Antes de crear se consulta el catálogo remoto por placa: un registro con la misma placa, nombre, modelo y grupo se reutiliza, para poder reintentar después de una respuesta perdida sin duplicarlo; su detalle debe confirmar también el RFID seleccionado. Si los datos o el RFID no coinciden se bloquea el alta. Una falla de conexión puede dejar el registro creado en HikCentral aunque SmartGate no haya recibido confirmación. Editar vehículos existentes no crea ni modifica personas ni cambia su RFID en HikCentral.
 
 **Eliminados en HikCentral.** Si un grupo ya no aparece en el catálogo de HikCentral, la sincronización de Grupos lo pasa a inactivo (se oculta de Grupos y de los selectores y se lista en Inactivos › Grupos inactivos). Si una tarjeta leída antes de HikCentral ya no está ligada a ninguna persona allí, la sincronización de Tarjetas revoca su asignación vigente (solicitando la baja en los dispositivos), marca el RFID como inactivo y lo lista en Inactivos › RFID inactivos; un RFID inactivo no puede asignarse. Ambos se reactivan automáticamente si vuelven a aparecer. Para detectar bajas, Tarjetas también consulta a las personas inactivas, sin asignarles nada; los RFID registrados manualmente que nunca se vieron en HikCentral no se tocan.
 

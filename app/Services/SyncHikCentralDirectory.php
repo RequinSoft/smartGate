@@ -24,7 +24,7 @@ use RuntimeException;
 
 class SyncHikCentralDirectory
 {
-    public function __construct(private HikCentralClient $client, private RfidService $rfid, private ApplyGroupStatus $status, private DeviceReaders $readers) {}
+    public function __construct(private HikCentralClient $client, private RfidService $rfid, private ApplyGroupStatus $status, private DeviceReaders $readers, private ImportHikCentralVehicle $vehicles) {}
 
     public function groups(): array
     {
@@ -86,9 +86,10 @@ class SyncHikCentralDirectory
 
         $linked = $deactivated = 0;
         foreach ($this->linkedPeople() as [$person, $row]) {
+            $this->vehicles->import($row);
             $code = $row['orgIndexCode'] ?? null;
             if ((is_string($code) || is_int($code)) && isset($groups[$code])
-                && ($person->group_id === null || $person->group?->hikcentral_index_code !== null)
+                && ($person->group_id === null || $person->group?->hikcentral_index_code !== null || $this->status->isInVehicleGroup($groups[$code]))
                 && $person->group_id !== $groups[$code]->id) {
                 $previous = $person->group;
                 $person->update(['group_id' => $groups[$code]->id]);
@@ -236,7 +237,8 @@ class SyncHikCentralDirectory
             fn ($value) => is_string($value) ? mb_strtoupper(trim($value)) : null,
             [$row['personName'] ?? null, $row['personCode'] ?? null],
         )));
-        $vehicle = $candidates === [] ? null : Vehicle::whereIn('plate', $candidates)->where('active', true)->first();
+        $vehicle = Vehicle::where('hikcentral_person_id', $row['personId'])->where('active', true)->first()
+            ?? ($candidates === [] ? null : Vehicle::whereIn('plate', $candidates)->where('active', true)->first());
         if (! $vehicle || ! $vehicle->isCompany()) {
             return false;
         }

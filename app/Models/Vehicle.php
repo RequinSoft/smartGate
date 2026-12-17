@@ -33,4 +33,9 @@ class Vehicle extends AuditedModel
     {
         return $this->hasMany(RfidAssignment::class);
     }
+
+    public function hikcentralRfidTag(): BelongsTo
+    {
+        return $this->belongsTo(RfidTag::class, 'hikcentral_rfid_tag_id');
+    }
 }

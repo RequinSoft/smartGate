@@ -20,6 +20,7 @@ use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\ApplyGroupStatus;
+use App\Services\ExportHikCentralVehicle;
 use App\Services\HikCentralClient;
 use App\Services\ImportInterfaceHDevice;
 use App\Services\MovementQuery;
@@ -40,6 +41,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -177,6 +179,11 @@ class Workspace extends Component
 
     public string $vehicleOwnership = '';
 
+    public string $vehicleRfidId = '';
+
+    #[Locked]
+    public string $currentVehicleRfidNumber = '';
+
     public string $description = '';
 
     public ?TemporaryUploadedFile $vehiclePhoto = null;
@@ -267,6 +274,8 @@ class Workspace extends Component
 
     public string $hikcentralSecret = '';
 
+    public string $hikcentralUserId = '';
+
     public string $hikcentralCaBundle = '';
 
     public string $hikcentralTlsPin = '';
@@ -313,6 +322,7 @@ class Workspace extends Component
         $defaults = config('hikvision.hikcentral');
         $saved = Settings::get('hikcentral_url') !== null;
         $this->hikcentralUrl = Settings::get('hikcentral_url', $defaults['url'] ?? '');
+        $this->hikcentralUserId = (string) Settings::get('hikcentral_user_id', $defaults['user_id'] ?? '');
         $this->hikcentralCaBundle = $saved
             ? Settings::get('hikcentral_ca_bundle', '')
             : ($defaults['ca_bundle'] ?? '');
@@ -336,10 +346,12 @@ class Workspace extends Component
         $this->hikcentralUrl = rtrim(trim($this->hikcentralUrl), '/');
         $this->hikcentralCaBundle = trim($this->hikcentralCaBundle);
         $this->hikcentralTlsPin = trim($this->hikcentralTlsPin);
+        $this->hikcentralUserId = trim($this->hikcentralUserId);
         $this->validate([
             'hikcentralUrl' => ['required', 'url:https', 'max:255'],
             'hikcentralKey' => [Rule::requiredIf(! $current['key']), 'nullable', 'string', 'max:255', 'regex:/^[\x21-\x7E]+$/'],
             'hikcentralSecret' => [Rule::requiredIf(! $current['secret']), 'nullable', 'string', 'max:255'],
+            'hikcentralUserId' => ['nullable', 'string', 'max:255', 'not_regex:/[\x00-\x1F\x7F]/'],
             'hikcentralCaBundle' => ['nullable', 'string', 'max:1024'],
             'hikcentralTlsPin' => ['nullable', 'string', 'regex:'.HikCentralClient::PIN_PATTERN],
         ]);
@@ -361,6 +373,7 @@ class Workspace extends Component
                 'hikcentral_url' => $this->hikcentralUrl,
                 'hikcentral_key' => Crypt::encryptString($this->hikcentralKey !== '' ? $this->hikcentralKey : $current['key']),
                 'hikcentral_secret' => Crypt::encryptString($this->hikcentralSecret !== '' ? $this->hikcentralSecret : $current['secret']),
+                'hikcentral_user_id' => $this->hikcentralUserId !== '' ? $this->hikcentralUserId : null,
                 'hikcentral_ca_bundle' => $this->hikcentralCaBundle !== '' ? $this->hikcentralCaBundle : null,
                 'hikcentral_tls_pin' => $this->hikcentralTlsPin !== '' ? $this->hikcentralTlsPin : null,
             ]);
@@ -492,7 +505,7 @@ class Workspace extends Component
 
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
     }
 
@@ -655,6 +668,7 @@ class Workspace extends Component
         $this->vehicleVersion = $vehicle->version ?? '';
         $this->vehicleColor = $vehicle->color ?? '';
         $this->vehicleOwnership = $vehicle->ownership ?? '';
+        $this->currentVehicleRfidNumber = $vehicle->hikcentralRfidTag?->number ?? '';
         $this->vehicleCompanyId = (string) ($vehicle->company_id ?? '');
         $this->active = $vehicle->active;
         $this->currentVehiclePhotoPath = $vehicle->photo_path ?? '';
@@ -698,6 +712,7 @@ class Workspace extends Component
             'vehicleVersion' => 'required|string|max:100',
             'vehicleColor' => 'required|string|max:64',
             'vehicleOwnership' => ['required', Rule::in(array_keys(Vehicle::OWNERSHIP_TYPES))],
+            'vehicleRfidId' => [Rule::requiredIf($this->editingId === null), 'nullable', 'integer', 'exists:rfid_tags,id'],
             'vehicleCompanyId' => [
                 Rule::requiredIf($this->vehicleOwnership === 'company'),
                 'nullable',
@@ -730,11 +745,27 @@ class Workspace extends Component
                     'active' => $this->active,
                     'description' => implode(' · ', [$this->vehicleBrand, $this->vehicleModel, $this->vehicleVersion, $this->vehicleColor]),
                     'photo_path' => $newPhotoPath ?: $vehicle->photo_path,
-                ])->save();
+                ]);
+                if (! $vehicle->exists) {
+                    $tag = app(CompanyAccess::class)->constrainRfidTags(RfidTag::query(), auth()->user())
+                        ->whereKey($this->vehicleRfidId)->lockForUpdate()->first();
+                    if (! $tag || $tag->removed_at !== null || $tag->activeAssignment || $tag->hikcentralVehicle) {
+                        throw ValidationException::withMessages(['vehicleRfidId' => 'Seleccione un RFID disponible de una empresa autorizada.']);
+                    }
+                    if ($vehicle->isCompany() && $tag->company_id !== null && $tag->company_id !== $vehicle->company_id) {
+                        throw ValidationException::withMessages(['vehicleRfidId' => 'El RFID pertenece a otra empresa.']);
+                    }
+                    $vehicle->hikcentral_rfid_tag_id = $tag->id;
+                    $vehicle->hikcentral_person_id = app(ExportHikCentralVehicle::class)->create($vehicle, $tag);
+                }
+                $vehicle->save();
             });
         } catch (Throwable $exception) {
             if ($newPhotoPath && ! Storage::disk('local')->delete($newPhotoPath)) {
                 throw new RuntimeException('No se pudo limpiar la fotografía después de fallar el registro del vehículo.', previous: $exception);
+            }
+            if ($exception instanceof ValidationException && isset($exception->errors()['hikcentral'])) {
+                Audit::record('hikcentral.vehicle.failed');
             }
 
             throw $exception;
@@ -1320,7 +1351,7 @@ class Workspace extends Component
 
     private function usersVisibleTo(User $viewer): Builder
     {
-        $query = User::query()->whereNotIn(DB::raw('LOWER(email)'), User::hiddenEmails());
+        $query = User::query()->where('visible', true)->whereNotIn(DB::raw('LOWER(email)'), User::hiddenEmails());
         $companyIds = app(CompanyAccess::class)->companyIds($viewer);
         if ($companyIds === null) {
             return $query;
@@ -1524,6 +1555,13 @@ class Workspace extends Component
             'hikcentralSyncHistory' => $this->section === 'logs-hikcentral' ? $this->hikcentralSyncHistory() : collect(),
             'inactiveSummary' => $this->section === 'inactive-summary' ? $this->inactiveSummary() : [],
             'rfidTags' => $this->section === 'rfid' ? $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')->orderBy('number')->get() : collect(),
+            'vehicleRfidTags' => $this->section === 'vehicles' && $this->showVehicleModal && $this->editingId === null
+                ? $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')
+                    ->whereDoesntHave('activeAssignment')->whereDoesntHave('hikcentralVehicle')
+                    ->when($this->vehicleOwnership === 'company' && $this->vehicleCompanyId !== '',
+                        fn ($query) => $query->where(fn ($tags) => $tags->whereNull('company_id')->orWhere('company_id', $this->vehicleCompanyId)))
+                    ->orderBy('number')->get(['id', 'number'])
+                : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),
             'people' => in_array($this->section, ['rfid', 'movements']) ? $access->constrain(Person::query(), 'people.company_id', $user)->orderBy('name')->get() : collect(),

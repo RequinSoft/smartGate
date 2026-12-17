@@ -84,7 +84,7 @@ class Settings
     public static function hikcentral(): array
     {
         $values = DB::table('settings')->whereIn('key', [
-            'hikcentral_url', 'hikcentral_key', 'hikcentral_secret', 'hikcentral_ca_bundle', 'hikcentral_tls_pin',
+            'hikcentral_url', 'hikcentral_key', 'hikcentral_secret', 'hikcentral_user_id', 'hikcentral_ca_bundle', 'hikcentral_tls_pin',
         ])->pluck('value', 'key')->all();
         $defaults = config('hikvision.hikcentral');
         $url = $values['hikcentral_url'] ?? null;
@@ -100,6 +100,7 @@ class Settings
             'url' => $url,
             'key' => Crypt::decryptString($values['hikcentral_key']),
             'secret' => Crypt::decryptString($values['hikcentral_secret']),
+            'user_id' => $values['hikcentral_user_id'] ?? $defaults['user_id'],
             'ca_bundle' => $values['hikcentral_ca_bundle'] ?? null,
             'tls_pin' => $values['hikcentral_tls_pin'] ?? null,
         ];

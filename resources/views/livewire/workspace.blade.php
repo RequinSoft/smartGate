@@ -95,7 +95,15 @@
                         @if($errors->any())<div role="alert" class="alert error"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
                         <div class="form-grid">
                             <x-input label="Placa / matrícula" wire:model="plate" required maxlength="32" />
-                            <x-select label="Tipo de vehículo" wire:model="vehicleOwnership" required>
+                            @if(!$editingId)
+                                <x-select label="RFID que se enviará a HikCentral" wire:model="vehicleRfidId" required>
+                                    <option value="">Seleccionar…</option>
+                                    @foreach($vehicleRfidTags as $tag)<option value="{{ $tag->id }}">{{ $tag->number }}</option>@endforeach
+                                </x-select>
+                            @elseif($currentVehicleRfidNumber !== '')
+                                <p>RFID enviado a HikCentral: <strong>{{ $currentVehicleRfidNumber }}</strong></p>
+                            @endif
+                            <x-select label="Tipo de vehículo" wire:model.live="vehicleOwnership" required>
                                 <option value="">Seleccionar…</option>
                                 @foreach(\App\Models\Vehicle::OWNERSHIP_TYPES as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
                             </x-select>
@@ -104,7 +112,7 @@
                             <x-input label="Versión" wire:model="vehicleVersion" required maxlength="100" />
                             <x-input label="Color" wire:model="vehicleColor" required maxlength="64" />
                             @if($vehicleOwnership === 'company')
-                                <x-select label="Empresa propietaria" wire:model="vehicleCompanyId" required>
+                                <x-select label="Empresa propietaria" wire:model.live="vehicleCompanyId" required>
                                     <option value="">Seleccionar…</option>
                                     @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
                                 </x-select>
@@ -370,6 +378,7 @@
                         <x-input label="URL de HikCentral" type="url" wire:model="hikcentralUrl" placeholder="https://hikcentral.interno:443" required />
                         <x-input label="Key (AppKey)" type="password" wire:model="hikcentralKey" autocomplete="new-password" :placeholder="$hikcentralKeySet ? 'Configurada; deje vacío para conservar' : 'Capture la AppKey'" />
                         <x-input label="Secret (AppSecret)" type="password" wire:model="hikcentralSecret" autocomplete="new-password" :placeholder="$hikcentralSecretSet ? 'Configurado; deje vacío para conservar' : 'Capture el AppSecret'" />
+                        <x-input label="Usuario de HikCentral (userId, requerido para altas de vehículos)" wire:model="hikcentralUserId" maxlength="255" />
                         <x-input label="Archivo de certificados CA (opcional)" wire:model="hikcentralCaBundle" placeholder="/ruta/ca-interna.pem" />
                         <x-input label="Huella del certificado autofirmado (opcional)" wire:model="hikcentralTlsPin" placeholder="sha256//..." />
                     </div>
@@ -449,7 +458,7 @@
         </section>
         <section class="card">
             <h2>Grupo de vehículos</h2>
-            <p>Los registros de este grupo de HikCentral, o de sus subgrupos, representan vehículos. No se listan en Personal y sus tarjetas se registran como <strong>tags de vehículo</strong> en la sincronización de Tarjetas; si el nombre o código coincide con la placa de un vehículo de la empresa activo, el tag se le asigna automáticamente.</p>
+            <p>Los registros de este grupo de HikCentral, o de sus subgrupos, representan vehículos. Al sincronizar Personas o Grupos se incorporan al catálogo de vehículos sin clasificar ni empresa; un administrador debe completar esos datos. No se listan en Personal y sus tarjetas se registran como <strong>tags de vehículo</strong> en la sincronización de Tarjetas; si corresponden a un vehículo de empresa activo, el tag se le asigna automáticamente.</p>
             <p class="muted small">Un tag de vehículo solo puede asignarse a un vehículo (solo o junto con su persona responsable). Se aplica al guardar y en cada sincronización de grupos.</p>
             @can('settings.manage')
                 <form wire:submit="saveHikcentralVehicleGroup">

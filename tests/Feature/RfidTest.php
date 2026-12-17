@@ -57,6 +57,25 @@ class RfidTest extends TestCase
         app(RfidService::class)->assign('000123', $this->person->id, null, [], $this->actor);
     }
 
+    public function test_rfid_sent_to_hikcentral_can_only_be_assigned_to_its_reserved_vehicle(): void
+    {
+        $tag = RfidTag::create(['number' => '000123']);
+        $vehicle = Vehicle::create(['plate' => 'RESERVED', 'ownership' => 'personal', 'description' => 'Reserved vehicle', 'hikcentral_rfid_tag_id' => $tag->id]);
+        $other = Vehicle::create(['plate' => 'OTHER', 'ownership' => 'personal', 'description' => 'Other vehicle']);
+        $service = app(RfidService::class);
+        foreach ([null, $other->id] as $vehicleId) {
+            try {
+                $service->assign($tag->number, $this->person->id, $vehicleId, [], $this->actor);
+                $this->fail('A reserved RFID must not be assigned to another holder.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('number', $exception->errors());
+            }
+        }
+        $assignment = $service->assign($tag->number, $this->person->id, $vehicle->id, [], $this->actor);
+        $this->assertSame($vehicle->id, $assignment->vehicle_id);
+        $this->assertSame('000123', $assignment->tag->number);
+    }
+
     public function test_revocation_blocks_reuse_until_remote_deletion_confirmed(): void
     {
         $service = app(RfidService::class);

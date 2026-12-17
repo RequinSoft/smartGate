@@ -7,8 +7,10 @@ usage() {
     cat <<'EOF'
 Uso: sudo deploy/install.sh [opciones]
      sudo deploy/install.sh --update --backup-confirmed [--dir RUTA] [--web-user USUARIO] [--name NOMBRE] [--skip-supervisor]
+     sudo deploy/install.sh --create-admin --admin-email CORREO [--admin-name NOMBRE] [--dir RUTA] [--web-user USUARIO]
 
   --update                Actualizar desde el código ya desplegado, sin editar .env, Apache ni Supervisor
+  --create-admin          Crear solo la primera cuenta administrativa en una aplicación ya instalada
   --backup-confirmed      Confirma que existe un respaldo previo de la base, .env, storage y versión anterior
   --dir RUTA              Directorio de la aplicación (predeterminado: el del repositorio de este script)
   --repo URL              Clonar el repositorio en --dir si todavía no existe
@@ -51,6 +53,7 @@ INSTALL_PACKAGES=0
 SKIP_APACHE=0
 SKIP_SUPERVISOR=0
 UPDATE=0
+CREATE_ADMIN=0
 BACKUP_CONFIRMED=0
 INSTALL_OPTIONS=()
 
@@ -61,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     esac
     case "$1" in
         --update) UPDATE=1; shift ;;
+        --create-admin) CREATE_ADMIN=1; shift ;;
         --backup-confirmed) BACKUP_CONFIRMED=1; shift ;;
         --dir) DIR="$2"; shift 2 ;;
         --repo) REPO="$2"; shift 2 ;;
@@ -88,8 +92,29 @@ done
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33mAviso:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+artisan() { runuser -u "$WEB_USER" -- php "$DIR/artisan" "$@"; }
 
 [[ $EUID -eq 0 ]] || die "Ejecute el instalador con sudo."
+if [[ $CREATE_ADMIN -eq 1 ]]; then
+    [[ $UPDATE -eq 0 && $BACKUP_CONFIRMED -eq 0 ]] || die "--create-admin no se combina con --update ni --backup-confirmed."
+    for option in "${INSTALL_OPTIONS[@]}"; do
+        case "$option" in
+            --admin-email|--admin-name) ;;
+            *) die "--create-admin no admite la opción de instalación $option." ;;
+        esac
+    done
+    [[ -n "$ADMIN_EMAIL" ]] || die "Indique --admin-email para la primera cuenta."
+    [[ -f "$DIR/artisan" && -s "$DIR/.env" && -r "$DIR/vendor/autoload.php" ]] ||
+        die "No se encontró una aplicación instalada con .env y dependencias en $DIR."
+    [[ -t 0 ]] || die "--create-admin requiere una terminal interactiva para solicitar la contraseña."
+    id "$WEB_USER" >/dev/null 2>&1 || die "No existe el usuario $WEB_USER."
+    command -v php >/dev/null || die "Falta PHP."
+    DIR="$(cd "$DIR" && pwd)"
+    cd "$DIR"
+    step "Creando la cuenta administrativa inicial"
+    artisan smartgate:admin "$ADMIN_EMAIL" --name="$ADMIN_NAME"
+    exit 0
+fi
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "--name solo admite minúsculas, dígitos y guiones."
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "--domain no es válido."
 [[ "$DB_PASSWORD" != *[\'\"\\\$\`[:space:]]* ]] || die "--db-password no puede contener comillas, \\, \$, \` ni espacios."
@@ -138,7 +163,6 @@ as_owner() {
         runuser -u "$CODE_OWNER" -- env HOME="$(getent passwd "$CODE_OWNER" | cut -d: -f6)" "$@"
     fi
 }
-artisan() { runuser -u "$WEB_USER" -- php "$DIR/artisan" "$@"; }
 
 # --- Requisitos ------------------------------------------------------------
 step "Verificando requisitos"
@@ -383,8 +407,7 @@ artisan optimize
 if [[ -n "$ADMIN_EMAIL" ]]; then
     if [[ -t 0 ]]; then
         step "Creando el administrador $ADMIN_EMAIL"
-        artisan smartgate:admin "$ADMIN_EMAIL" --name="$ADMIN_NAME" \
-            || warn "No se creó el administrador (puede que ya exista). Revise el mensaje anterior."
+        artisan smartgate:admin "$ADMIN_EMAIL" --name="$ADMIN_NAME"
     else
         warn "No hay terminal interactiva; cree el administrador con: sudo -u $WEB_USER php $DIR/artisan smartgate:admin $ADMIN_EMAIL"
     fi
@@ -437,4 +460,4 @@ Siguientes pasos:
   - Configure SMTP, zona horaria y respaldos desde Configuración.
 EOF
 [[ $HTTPS -eq 0 ]] || echo "  - Instale el certificado TLS del sitio, por ejemplo: sudo certbot --apache -d $DOMAIN"
-[[ -n "$ADMIN_EMAIL" ]] || echo "  - Cree el administrador: sudo -u $WEB_USER php $DIR/artisan smartgate:admin admin@su-dominio.com"
+[[ -n "$ADMIN_EMAIL" ]] || printf '  - Cree la primera cuenta: sudo %q --create-admin --web-user %q --admin-email admin@su-dominio.com\n' "$DIR/deploy/install.sh" "$WEB_USER"

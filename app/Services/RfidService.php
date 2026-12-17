@@ -27,6 +27,9 @@ class RfidService
         return DB::transaction(function () use ($number, $personId, $vehicleId, $deviceIds, $actor, $expectedHikcentralIdentity) {
             RfidTag::firstOrCreate(['number' => $number]);
             $tag = RfidTag::where('number', $number)->lockForUpdate()->firstOrFail();
+            if ($tag->hikcentralVehicle && $tag->hikcentralVehicle->id !== $vehicleId) {
+                throw ValidationException::withMessages(['number' => 'El RFID está reservado para un vehículo registrado en HikCentral.']);
+            }
             $vehicle = $vehicleId === null ? null : Vehicle::lockForUpdate()->findOrFail($vehicleId);
             if ($vehicle && ! $vehicle->active) {
                 throw ValidationException::withMessages(['vehicleId' => 'El vehículo está inactivo.']);

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\SyncHikCentral;
 use App\Livewire\Workspace;
+use App\Models\Company;
 use App\Models\Device;
 use App\Models\Group;
 use App\Models\HikCentralDevice;
@@ -14,7 +15,10 @@ use App\Models\RfidAssignment;
 use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\ApplyGroupStatus;
+use App\Services\ImportPeople;
 use App\Services\RfidService;
+use App\Services\SyncHikCentralDirectory;
 use App\Support\Audit;
 use App\Support\HikCentralEventTypes;
 use App\Support\Settings;
@@ -22,10 +26,12 @@ use Database\Seeders\RoleSeeder;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use RuntimeException;
 use Spatie\Activitylog\Models\Activity;
@@ -411,6 +417,72 @@ class HikCentralSyncTest extends TestCase
         $this->actingAs($admin)->get('/rfid-tags')->assertOk()->assertSee('Para vehículos');
     }
 
+    public function test_people_import_creates_vehicles_in_the_configured_group_and_subgroups_without_overwriting_local_data(): void
+    {
+        $fleet = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'Vehículos']);
+        Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '78', 'name' => 'Camiones', 'parent_id' => $fleet->id]);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '77']);
+        $localGroup = Group::create(['source' => 'local', 'name' => 'Grupo local']);
+        Person::create(['employee_number' => 'V-1', 'name' => 'Anterior', 'hikcentral_id' => 'veh-1', 'group_id' => $localGroup->id]);
+        $existing = Vehicle::create(['plate' => 'EXIST-1', 'description' => 'Conservar', 'model' => 'Local', 'ownership' => 'personal']);
+        $rows = [
+            ['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'abc-123 Hilux', 'personGivenName' => ' abc-123 ', 'personFamilyName' => 'Hilux', 'orgIndexCode' => '77'],
+            ['personId' => 'veh-2', 'personCode' => 'V-2', 'personName' => ' xyz-99 ', 'orgIndexCode' => '78'],
+            ['personId' => 'veh-3', 'personCode' => 'V-3', 'personName' => 'exist-1', 'orgIndexCode' => '77'],
+            ['personId' => 'staff', 'personCode' => '001', 'personName' => 'Empleado', 'orgIndexCode' => '10'],
+        ];
+        Http::fake([self::BASE.'/person/personList' => $this->listing($rows)]);
+        $import = app(ImportPeople::class);
+        $import->run();
+        $import->run();
+
+        $this->assertDatabaseCount('vehicles', 3);
+        $this->assertDatabaseHas('vehicles', ['hikcentral_person_id' => 'veh-1', 'plate' => 'ABC-123', 'model' => 'Hilux', 'ownership' => null, 'company_id' => null, 'active' => true]);
+        $this->assertDatabaseHas('vehicles', ['hikcentral_person_id' => 'veh-2', 'plate' => 'XYZ-99', 'model' => null, 'ownership' => null]);
+        $this->assertSame(['veh-3', 'Conservar', 'Local', 'personal'], array_values($existing->fresh()->only(['hikcentral_person_id', 'description', 'model', 'ownership'])));
+        $this->assertFalse(Person::where('hikcentral_id', 'veh-1')->sole()->active);
+        $this->assertSame($fleet->id, Person::where('hikcentral_id', 'veh-1')->sole()->group_id);
+        $this->assertTrue(Person::where('hikcentral_id', 'staff')->sole()->active);
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $operator = User::factory()->create()->assignRole('Operador');
+        $this->actingAs($admin)->get('/vehicles')->assertOk()->assertSee('ABC-123')->assertSee('XYZ-99');
+        $this->actingAs($operator)->get('/vehicles')->assertOk()->assertDontSee('ABC-123')->assertDontSee('XYZ-99');
+        $this->actingAs($admin)->get('/people')->assertOk()->assertDontSee('abc-123')->assertSee('Empleado');
+    }
+
+    public function test_groups_sync_imports_already_linked_people_after_a_vehicle_group_is_selected(): void
+    {
+        $fleet = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'Vehículos']);
+        Person::create(['employee_number' => 'V-1', 'name' => 'abc-123', 'hikcentral_id' => 'veh-1']);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => $fleet->hikcentral_index_code]);
+        Http::fake([
+            self::BASE.'/org/orgList' => $this->listing([['orgIndexCode' => '77', 'orgName' => 'Vehículos']]),
+            self::BASE.'/person/personList' => $this->listing([['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'abc-123', 'orgIndexCode' => '77']]),
+        ]);
+        app(SyncHikCentralDirectory::class)->groups();
+        $this->assertDatabaseHas('vehicles', ['plate' => 'ABC-123', 'hikcentral_person_id' => 'veh-1']);
+        $this->assertFalse(Person::where('hikcentral_id', 'veh-1')->sole()->active);
+    }
+
+    public function test_vehicle_import_refuses_conflicting_hikcentral_identity(): void
+    {
+        Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'Vehículos']);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '77']);
+        Vehicle::create(['plate' => 'ABC-123', 'description' => 'Conservar', 'hikcentral_person_id' => 'another-id']);
+        Http::fake([self::BASE.'/person/personList' => $this->listing([
+            ['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'abc-123', 'orgIndexCode' => '77'],
+        ])]);
+        try {
+            app(ImportPeople::class)->run();
+            $this->fail('A conflicting vehicle identity must stop the import.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('otra persona de HikCentral', $exception->getMessage());
+        }
+        $this->assertDatabaseCount('vehicles', 1);
+        $this->assertDatabaseHas('vehicles', ['plate' => 'ABC-123', 'hikcentral_person_id' => 'another-id', 'description' => 'Conservar']);
+        $this->assertDatabaseMissing('people', ['hikcentral_id' => 'veh-1']);
+    }
+
     private function listing(array $rows): PromiseInterface
     {
         return Http::response(['code' => '0', 'data' => ['total' => count($rows), 'list' => $rows]]);
@@ -533,6 +605,213 @@ class HikCentralSyncTest extends TestCase
         $this->assertTrue(HikCentralSync::findOrFail('events')->synced_until->gt($sync->synced_until));
         $this->assertSame(1, Activity::where('description', 'hikcentral.sync.completed')->where('properties->catch_up_days', 1)->count());
         $this->assertSame(['sync', 'catch-up'], [(new SyncHikCentral)->uniqueId(), (new SyncHikCentral(catchUpDays: 7))->uniqueId()]);
+    }
+
+    public function test_new_vehicles_are_confirmed_in_hikcentral_and_edits_do_not_export(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Transportes', 'short_name' => 'TR']);
+        $this->configureVehicleExport();
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([]),
+            self::BASE.'/person/single/add' => Http::sequence()
+                ->push(['code' => '0', 'msg' => 'Success', 'data' => 'remote-personal'])
+                ->push(['code' => '0', 'msg' => 'Success', 'data' => 'remote-company']),
+        ]);
+        foreach (['personal', 'company'] as $ownership) {
+            $component = $this->vehicleForm($admin, ' abc-'.$ownership.' ')
+                ->set('vehicleOwnership', $ownership)
+                ->set('vehicleCompanyId', $ownership === 'company' ? (string) $company->id : '')
+                ->call('saveVehicle')->assertHasNoErrors()->assertSet('showVehicleModal', false);
+            $vehicle = Vehicle::where('plate', 'ABC-'.strtoupper($ownership))->firstOrFail();
+            $this->assertSame('remote-'.$ownership, $vehicle->hikcentral_person_id);
+            $component->call('editVehicle', $vehicle->id)->set('vehicleModel', 'Corolla')
+                ->call('saveVehicle')->assertHasNoErrors();
+            $this->assertSame('Corolla', $vehicle->fresh()->model);
+        }
+        Http::assertSentCount(4);
+        foreach (['PERSONAL', 'COMPANY'] as $ownership) {
+            Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/person/single/add')
+                && $request->hasHeader('userId', 'api-user')
+                && $request['personCode'] === 'ABC-'.$ownership
+                && $request['personGivenName'] === 'ABC-'.$ownership
+                && $request['personFamilyName'] === 'Hilux'
+                && $request['orgIndexCode'] === '77'
+                && $request['gender'] === 0
+                && $request['beginTime'] === now()->toIso8601String()
+                && $request['endTime'] === now()->addYears(10)->toIso8601String()
+                && $request['cards'] === [['cardNo' => $ownership === 'PERSONAL' ? '000123' : '000124']]
+                && ! isset($request['faces']));
+        }
+    }
+
+    public function test_vehicle_export_rejection_keeps_form_and_removes_uploaded_photo(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->configureVehicleExport();
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([]),
+            self::BASE.'/person/single/add' => Http::response(['code' => '2', 'msg' => 'Rejected', 'data' => '']),
+        ]);
+        $this->vehicleForm($admin)->set('vehiclePhoto', UploadedFile::fake()->image('vehicle.jpg'))
+            ->call('saveVehicle')->assertHasErrors('hikcentral')->assertSet('showVehicleModal', true);
+        $this->assertDatabaseCount('vehicles', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles('vehicles'));
+        $this->assertDatabaseHas('activity_log', ['description' => 'hikcentral.vehicle.failed']);
+    }
+
+    public function test_vehicle_export_requires_a_nonempty_string_person_id(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->configureVehicleExport();
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([]),
+            self::BASE.'/person/single/add' => Http::sequence()
+                ->push(['code' => '0', 'data' => ['personId' => 'wrong-shape']])
+                ->push(['code' => '0', 'data' => ' '])
+                ->push(['code' => '0']),
+        ]);
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $this->vehicleForm($admin)->call('saveVehicle')->assertHasErrors('hikcentral');
+        }
+        $this->assertDatabaseCount('vehicles', 0);
+    }
+
+    public function test_vehicle_export_requires_group_and_user_before_sending_requests(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->vehicleForm($admin)->call('saveVehicle')->assertHasErrors('hikcentral');
+        $this->configureVehicleExport();
+        config(['hikvision.hikcentral.user_id' => null]);
+        $this->vehicleForm($admin)->call('saveVehicle')->assertHasErrors('hikcentral');
+        config(['hikvision.hikcentral.user_id' => 'api-user']);
+        Group::where('hikcentral_index_code', '77')->update(['removed_at' => now()]);
+        $this->vehicleForm($admin)->call('saveVehicle')->assertHasErrors('hikcentral');
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('vehicles', 0);
+    }
+
+    public function test_vehicle_export_retry_reuses_only_a_matching_remote_person(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->configureVehicleExport();
+        $person = ['personId' => 'already-created', 'personCode' => 'ABC-123',
+            'personGivenName' => 'ABC-123', 'personFamilyName' => 'Hilux', 'orgIndexCode' => '77'];
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([$person]),
+            self::BASE.'/person/personCode/personInfo' => Http::response(['code' => '0', 'data' => [
+                'personId' => 'already-created', 'personCode' => 'ABC-123', 'cards' => [['cardNo' => '000123']],
+            ]]),
+        ]);
+        $this->vehicleForm($admin)->call('saveVehicle')->assertHasNoErrors();
+        $this->assertDatabaseHas('vehicles', ['plate' => 'ABC-123', 'hikcentral_person_id' => 'already-created']);
+        Http::assertSentCount(2);
+
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([array_replace($person, ['personCode' => 'ABC-999', 'orgIndexCode' => 'another-group'])]),
+        ]);
+        $this->vehicleForm($admin, 'ABC-999')->call('saveVehicle')->assertHasErrors('hikcentral');
+        $this->assertDatabaseCount('vehicles', 1);
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/person/single/add'));
+    }
+
+    public function test_vehicle_export_connection_failure_does_not_save_or_expose_remote_details(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->configureVehicleExport();
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([]),
+            self::BASE.'/person/single/add' => Http::failedConnection('sensitive-connection-detail'),
+        ]);
+        $this->vehicleForm($admin)->call('saveVehicle')->assertHasErrors('hikcentral')
+            ->assertDontSee('sensitive-connection-detail')->assertSet('showVehicleModal', true);
+        $this->assertDatabaseCount('vehicles', 0);
+    }
+
+    public function test_admin_can_save_vehicle_export_user_id_without_changing_credentials(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'integrations'])
+            ->set('hikcentralUserId', "invalid\nheader")->call('saveHikcentral')->assertHasErrors('hikcentralUserId')
+            ->set('hikcentralUserId', ' api-user ')->call('saveHikcentral')->assertHasNoErrors()
+            ->assertSet('hikcentralUserId', 'api-user');
+        $this->assertSame('api-user', Settings::hikcentral()['user_id']);
+        $this->assertSame('key', Settings::hikcentral()['key']);
+        $this->assertSame('secret', Settings::hikcentral()['secret']);
+    }
+
+    public function test_vehicle_export_requires_an_available_rfid_and_does_not_reserve_on_failure(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $component = $this->vehicleForm($admin);
+        $component->set('vehicleRfidId', '')->call('saveVehicle')->assertHasErrors('vehicleRfidId');
+        $removed = RfidTag::create(['number' => '009999', 'removed_at' => now()]);
+        $reserved = RfidTag::create(['number' => '008888']);
+        Vehicle::create(['plate' => 'RESERVED', 'ownership' => 'company', 'description' => 'Reserved vehicle', 'hikcentral_rfid_tag_id' => $reserved->id]);
+        $assigned = RfidTag::create(['number' => '007777']);
+        RfidAssignment::create(['rfid_tag_id' => $assigned->id, 'active_tag_id' => $assigned->id, 'assigned_by' => $admin->id, 'assigned_at' => now()]);
+        $component->assertViewHas('vehicleRfidTags', fn ($tags) => $tags->pluck('id')->all() === [RfidTag::where('number', '000123')->sole()->id]);
+        foreach ([$removed, $reserved, $assigned] as $tag) {
+            $component->set('vehicleRfidId', (string) $tag->id)->call('saveVehicle')->assertHasErrors('vehicleRfidId');
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('vehicles', 1);
+        $this->assertNull(RfidTag::where('number', '000123')->sole()->hikcentralVehicle);
+    }
+
+    public function test_vehicle_export_cannot_select_an_rfid_from_another_company(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa A', 'short_name' => 'A']);
+        $other = Company::create(['name' => 'Empresa B', 'short_name' => 'B']);
+        $tag = RfidTag::create(['number' => '009999', 'company_id' => $other->id]);
+        $this->vehicleForm($admin)->set('vehicleOwnership', 'company')
+            ->set('vehicleCompanyId', (string) $company->id)->set('vehicleRfidId', (string) $tag->id)
+            ->call('saveVehicle')->assertHasErrors('vehicleRfidId');
+        $operator = User::factory()->create()->givePermissionTo('vehicles.manage');
+        $this->vehicleForm($operator)->set('vehicleRfidId', (string) $tag->id)
+            ->call('saveVehicle')->assertHasErrors('vehicleRfidId')
+            ->assertViewHas('vehicleRfidTags', fn ($tags) => $tags->isEmpty());
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('vehicles', 0);
+    }
+
+    public function test_vehicle_export_retry_rejects_a_remote_person_with_a_different_rfid(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->configureVehicleExport();
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([[
+                'personId' => 'already-created', 'personCode' => 'ABC-123', 'personGivenName' => 'ABC-123',
+                'personFamilyName' => 'Hilux', 'orgIndexCode' => '77',
+            ]]),
+            self::BASE.'/person/personCode/personInfo' => Http::response(['code' => '0', 'data' => [
+                'personId' => 'already-created', 'personCode' => 'ABC-123', 'cards' => [['cardNo' => '123']],
+            ]]),
+        ]);
+        $this->vehicleForm($admin)->call('saveVehicle')->assertHasErrors('hikcentral');
+        $this->assertDatabaseCount('vehicles', 0);
+        $this->assertNull(RfidTag::sole()->hikcentralVehicle);
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/person/single/add'));
+    }
+
+    private function configureVehicleExport(): void
+    {
+        $this->freezeTime();
+        Group::create(['name' => 'Vehículos', 'source' => 'hikcentral', 'hikcentral_index_code' => '77']);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '77']);
+        config(['hikvision.hikcentral.user_id' => 'api-user']);
+    }
+
+    private function vehicleForm(User $admin, string $plate = 'ABC-123'): Testable
+    {
+        $tag = RfidTag::create(['number' => str_pad((string) (123 + RfidTag::count()), 6, '0', STR_PAD_LEFT)]);
+
+        return Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('createVehicle')->set('plate', $plate)->set('vehicleBrand', 'Toyota')->set('vehicleModel', 'Hilux')
+            ->set('vehicleVersion', 'SR')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'personal')
+            ->set('vehicleRfidId', (string) $tag->id);
     }
 
     private function runJob(bool $manual = false): void

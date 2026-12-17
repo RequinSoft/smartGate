@@ -12,6 +12,7 @@ use App\Models\Person;
 use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\ExportHikCentralVehicle;
 use App\Services\RfidService;
 use App\Support\Audit;
 use Database\Seeders\RoleSeeder;
@@ -332,6 +333,33 @@ class AccessTest extends TestCase
         $this->assertTrue($developer->fresh()->hasRole('Administrador'));
     }
 
+    public function test_users_with_visible_false_are_hidden_without_disabling_their_login(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $visible = User::factory()->create(['name' => 'Usuario visible'])->assignRole('Auditor');
+        $hidden = User::factory()->create([
+            'name' => 'Usuario no visible',
+            'visible' => false,
+            'password' => 'test-login-password',
+        ])->assignRole('Auditor');
+
+        $this->assertTrue($visible->fresh()->visible);
+        $this->actingAs($admin)->get('/users')->assertOk()
+            ->assertSee('Usuario visible')->assertDontSee('Usuario no visible')->assertDontSee($hidden->email);
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'users'])
+            ->call('editUser', $hidden->id)->assertNotFound();
+
+        $hidden->update(['visible' => true]);
+        $this->get('/users')->assertOk()->assertSee('Usuario no visible');
+        $hidden->update(['visible' => false]);
+
+        $this->post('/logout')->assertRedirect('/login');
+        $this->post('/login', ['email' => $hidden->email, 'password' => 'test-login-password'])
+            ->assertRedirect('/vehicle-events');
+        $this->assertAuthenticatedAs($hidden);
+        $this->assertTrue($hidden->fresh()->hasRole('Auditor'));
+    }
+
     public function test_global_configuration_sections_and_actions_are_admin_only(): void
     {
         $company = Company::create(['name' => 'Empresa Alfa', 'short_name' => 'AL']);
@@ -374,14 +402,17 @@ class AccessTest extends TestCase
 
     public function test_person_vehicle_user_and_device_forms_persist_and_audit(): void
     {
+        $this->mock(ExportHikCentralVehicle::class)->shouldReceive('create')->once()->andReturn('remote-vehicle');
         $admin = User::factory()->create()->assignRole('Administrador');
         $company = Company::create(['name' => 'Empresa de personal', 'short_name' => 'EP']);
+        $tag = RfidTag::create(['number' => '000123', 'company_id' => $company->id]);
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'people'])
             ->set('name', 'María Pérez')->set('number', '00123')->set('department', 'Operaciones')
             ->call('savePerson')->assertHasNoErrors();
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
             ->set('plate', 'abc-123')->set('vehicleBrand', 'Toyota')->set('vehicleModel', 'Hilux')
             ->set('vehicleVersion', 'SR')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'company')
+            ->set('vehicleRfidId', (string) $tag->id)
             ->set('vehicleCompanyId', (string) $company->id)->call('saveVehicle')->assertHasNoErrors();
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
             ->set('name', 'Acceso norte')->set('model', 'DS-K1T341CMFW')->set('baseUrl', 'https://192.0.2.10')
@@ -485,15 +516,18 @@ class AccessTest extends TestCase
 
     public function test_vehicle_modal_create_and_edit_flow(): void
     {
+        $this->mock(ExportHikCentralVehicle::class)->shouldReceive('create')->once()->andReturn('remote-vehicle');
         Storage::fake('local');
         $admin = User::factory()->create()->assignRole('Administrador');
         $company = Company::create(['name' => 'Empresa de vehículos', 'short_name' => 'EV']);
+        $tag = RfidTag::create(['number' => '000123', 'company_id' => $company->id]);
         $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
             ->assertDontSee('vehicle-modal-title')
             ->call('createVehicle')->assertSet('showVehicleModal', true)->assertSee('Añadir vehículo')
             ->call('saveVehicle')->assertHasErrors(['plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership'])->assertSet('showVehicleModal', true)
             ->set('plate', 'abc-123')->set('vehicleBrand', 'Toyota')->set('vehicleModel', 'Hilux')
-            ->set('vehicleVersion', 'SR')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'personal')->call('saveVehicle')
+            ->set('vehicleVersion', 'SR')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'personal')
+            ->set('vehicleRfidId', (string) $tag->id)->call('saveVehicle')
             ->assertHasNoErrors()->assertSet('showVehicleModal', false)->assertSee('default-vehicle.svg');
         $vehicle = Vehicle::where('plate', 'ABC-123')->firstOrFail();
         $this->assertNull($vehicle->photo_path);
