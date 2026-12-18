@@ -33,6 +33,7 @@ class RecentEventsTable extends Component
 
         $this->historyMovementId = app(CompanyAccess::class)->constrainMovements(Movement::query(), auth()->user())
             ->whereNotNull($this->showVehicles ? 'vehicle_id' : 'person_id')
+            ->when(! $this->showVehicles, fn ($query) => $query->whereNull('vehicle_id'))
             ->whereNotNull('card_number')->where('card_number', '<>', '')
             ->findOrFail($movementId)->id;
         $this->resetPage('readingsPage');

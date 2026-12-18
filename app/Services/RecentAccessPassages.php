@@ -61,6 +61,7 @@ class RecentAccessPassages
             ->where('card_number', $selected->card_number)
             ->where('device_id', $selected->device_id)
             ->where($subject, $selected->{$subject})
+            ->when(! $showVehicles, fn (Builder $query) => $query->whereNull('vehicle_id'))
             ->orderBy('occurred_at')->orderBy('id')
             ->when(auth()->check(), fn (Builder $query) => app(CompanyAccess::class)->constrainMovements($query, auth()->user()))
             ->get();
@@ -92,6 +93,7 @@ class RecentAccessPassages
     {
         $query = Movement::with(['vehicle', 'person', 'device', 'reader'])
             ->whereNotNull($showVehicles ? 'vehicle_id' : 'person_id')
+            ->when(! $showVehicles, fn (Builder $query) => $query->whereNull('vehicle_id'))
             ->latest('occurred_at')->latest('id')->limit(100);
         if (auth()->check()) {
             app(CompanyAccess::class)->constrainMovements($query, auth()->user());
