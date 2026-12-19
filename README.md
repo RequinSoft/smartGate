@@ -301,20 +301,25 @@ Los ajustes se guardan en la tabla `settings`. Al guardarlos se envía la señal
 
 ## Respaldos y restauración
 
-Configure una contraseña fuerte e independiente:
+`BACKUP_ARCHIVE_PASSWORD` es opcional:
 
 ```dotenv
+# Opcional: cifra los archivos ZIP si se configura
 BACKUP_ARCHIVE_PASSWORD=
 BACKUP_NOTIFICATION_EMAIL=operaciones@su-dominio.com
 ```
 
-La pantalla encola un respaldo; el job rechaza la ejecución sin contraseña y registra fallos. Respalda base de datos y `storage/app/private`, verifica el ZIP y lo almacena en el disco privado `backups` (`storage/app/backups`). No incluye `.env`, código, dependencias ni repositorio Git. Los respaldos no son accesibles mediante `storage:link`.
+Se pueden generar respaldos sin `BACKUP_ARCHIVE_PASSWORD` ni `APP_KEY`. Si se configura `BACKUP_ARCHIVE_PASSWORD`, los ZIP se cifran y se necesitará la misma contraseña para validarlos y restaurarlos; si se deja vacío, se generan sin cifrar. Como contienen la base de datos y archivos privados, protege los ZIP sin cifrar y no los publiques. La generación del respaldo no usa `APP_KEY`; la aplicación sí lo necesita para sus funciones de cifrado y para descifrar después las credenciales de dispositivos guardadas en la base.
 
-La programación es: respaldo 02:00, limpieza Spatie 03:00 y monitoreo 04:00 UTC. Ajuste retención en `config/backup.php`. Configure transporte de correo real; el mailer `log` de desarrollo no envía alertas. Evite llamar directamente `backup:run` sin configurar el cifrado.
+La pantalla **Respaldos**, disponible para administradores, encola respaldos y permite descargar los ZIP guardados en el disco privado `backups` (`storage/app/backups`). También permite subir un ZIP de hasta 1 GiB; valida la contraseña solo si el archivo está cifrado. Los respaldos incluyen la base de datos y `storage/app/private`, pero no `.env`, código, dependencias ni repositorio Git. Los archivos no son accesibles mediante `storage:link`.
+
+Para trasladar datos a otro servidor, descargue el ZIP desde **Respaldos** en el servidor de origen. En el destino, suba el ZIP y, tras validarse, restaure el archivo de la lista escribiendo `RESTAURAR`. Para ZIP cifrados configure la misma `BACKUP_ARCHIVE_PASSWORD`; para recuperar las credenciales cifradas de dispositivos, conserve y configure el `APP_KEY` original. La restauración se ejecuta en cola: primero crea un respaldo de seguridad y después reemplaza la base de datos y los archivos privados. Requiere el worker activo y que la base de datos use MySQL/MariaDB o SQLite. Puede cerrar la sesión actual; verifique también la versión de la aplicación antes de restaurar. El servidor web debe aceptar cargas de hasta 1 GiB (`upload_max_filesize`, `post_max_size` y, si aplica, `client_max_body_size`).
+
+La programación es: respaldo 02:00, limpieza Spatie 03:00 y monitoreo 04:00 UTC. Ajuste retención en `config/backup.php`. Configure transporte de correo real; el mailer `log` de desarrollo no envía alertas.
 
 **Antes de producción añada un destino externo** a Filesystem y a los discos de Backup/Monitor, con el driver correspondiente. El disco local no protege ante pérdida del servidor. Guarde `APP_KEY`, las variables de integración y la contraseña del ZIP en un gestor de secretos separado: sin `APP_KEY` no se recuperan las credenciales cifradas de dispositivos.
 
-Restauración manual y controlada:
+Si la aplicación no está disponible o se necesita una recuperación controlada:
 
 1. Pruebe primero en un entorno aislado sin conectividad a los equipos.
 2. Detenga workers y scheduler, y ponga la aplicación en mantenimiento.

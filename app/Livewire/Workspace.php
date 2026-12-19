@@ -20,6 +20,7 @@ use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\ApplyGroupStatus;
+use App\Services\BackupArchives;
 use App\Services\ExportHikCentralVehicle;
 use App\Services\HikCentralClient;
 use App\Services\ImportInterfaceHDevice;
@@ -1579,7 +1580,13 @@ class Workspace extends Component
                     ->select('company_role.role_id', 'companies.name')->orderBy('companies.name')->get()->groupBy('role_id')
                 : collect(),
             'timezones' => $this->section === 'timezone' ? timezone_identifiers_list() : [],
-            'backups' => $this->section === 'backups' ? collect(Storage::disk('backups')->allFiles(config('backup.backup.name')))->filter(fn ($file) => str_ends_with($file, '.zip'))->sortDesc() : collect(),
+            'backups' => $this->section === 'backups' ? app(BackupArchives::class)->files() : collect(),
+            'backupActivity' => $this->section === 'backups'
+                ? Activity::query()->whereIn('description', [
+                    'backup.requested', 'backup.completed', 'backup.failed', 'backup.downloaded',
+                    'backup.uploaded', 'backup.restore.requested', 'backup.restore.completed', 'backup.restore.failed',
+                ])->latest('id')->limit(10)->get()
+                : collect(),
         ]);
     }
 

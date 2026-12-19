@@ -676,12 +676,55 @@
     @elseif($section === 'backups')
         <section class="card">
             <h2>Spatie Backup</h2>
-            <p>Respaldo de la base de datos y archivos privados, con archivo ZIP cifrado. Programación diaria a las 02:00 ({{ \App\Support\Settings::timezone() }}); limpieza a las 03:00 y monitoreo a las 04:00.</p>
-            <div class="alert">Requiere mysqldump, worker de colas, scheduler y BACKUP_ARCHIVE_PASSWORD. Conserve APP_KEY y la contraseña del respaldo fuera del servidor. Configure notificaciones y una copia externa antes de producción.</div>
+            <p>Respaldo de la base de datos y archivos privados. El cifrado del ZIP es opcional. Programación diaria a las 02:00 ({{ \App\Support\Settings::timezone() }}); limpieza a las 03:00 y monitoreo a las 04:00.</p>
+            <div class="alert">Requiere mysqldump y un worker de colas activo. BACKUP_ARCHIVE_PASSWORD es opcional; sin ella el ZIP queda sin cifrar. Conserve APP_KEY y, si se configura, la contraseña del respaldo fuera del servidor. Configure notificaciones y una copia externa antes de producción.</div>
+            @if(session('status'))<div class="alert" role="status">{{ session('status') }}</div>@endif
+            @if($errors->any())<div class="alert" role="alert">{{ $errors->first() }}</div>@endif
             <button wire:click="backup" wire:loading.attr="disabled">Solicitar respaldo</button>
+            <form method="post" action="{{ route('backups.upload') }}" enctype="multipart/form-data">
+                @csrf
+                <label for="backup-file">Subir respaldo ZIP (máximo 1 GiB)</label>
+                <input id="backup-file" type="file" name="backup_file" accept=".zip,application/zip" required />
+                <button class="secondary">Subir y validar</button>
+                <p class="muted small">El servidor también debe permitir este tamaño de carga. Si el ZIP está cifrado, configure su contraseña en BACKUP_ARCHIVE_PASSWORD.</p>
+            </form>
             <h3>Archivos completados · almacenamiento privado</h3>
-            <ul>@forelse($backups as $file)<li>{{ basename($file) }}</li>@empty<li>Aún no hay respaldos completados.</li>@endforelse</ul>
-            <p class="muted">El acceso a los archivos y la restauración se realizan mediante administración del servidor, no mediante enlaces públicos.</p>
+            <ul>
+                @forelse($backups as $file)
+                    @php($filename = basename($file))
+                    <li>
+                        <strong>{{ $filename }}</strong>
+                        <a href="{{ route('backups.download', ['backup' => $filename]) }}">Descargar</a>
+                        <form method="post" action="{{ route('backups.restore', ['backup' => $filename]) }}">
+                            @csrf
+                            <label>Para restaurar, escribe RESTAURAR</label>
+                            <input name="confirmation" required autocomplete="off" aria-label="Confirmación de restauración" />
+                            <button class="secondary">Restaurar</button>
+                        </form>
+                    </li>
+                @empty
+                    <li>Aún no hay respaldos completados.</li>
+                @endforelse
+            </ul>
+            <p class="alert">La restauración reemplaza la base de datos y los archivos privados. Antes de hacerlo se genera un respaldo de seguridad. Tras restaurar, puede ser necesario volver a iniciar sesión.</p>
+            <h3>Actividad reciente</h3>
+            <ul>
+                @forelse($backupActivity as $event)
+                    <li>{{ match($event->description) {
+                        'backup.requested' => 'Respaldo solicitado',
+                        'backup.completed' => 'Respaldo completado',
+                        'backup.failed' => 'Respaldo fallido',
+                        'backup.downloaded' => 'Respaldo descargado',
+                        'backup.uploaded' => 'Respaldo subido',
+                        'backup.restore.requested' => 'Restauración solicitada',
+                        'backup.restore.completed' => 'Restauración completada',
+                        'backup.restore.failed' => 'Restauración fallida',
+                        default => $event->description,
+                    } }} · {{ \App\Support\Settings::local($event->created_at) }}</li>
+                @empty
+                    <li>Aún no hay actividad de respaldos.</li>
+                @endforelse
+            </ul>
         </section>
     @elseif($section === 'smtp')
         <section class="card">

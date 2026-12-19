@@ -12,6 +12,7 @@ use App\Services\RecordMovement;
 use App\Support\Settings;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -126,16 +127,15 @@ class IntegrationTest extends TestCase
         $this->assertNotNull($device->fresh()->last_error);
     }
 
-    public function test_backup_requires_encryption_password_and_audits_failure(): void
+    public function test_backup_does_not_require_archive_password_or_app_key(): void
     {
-        config(['backup.backup.password' => null]);
-        try {
-            (new RunBackup)->handle();
-            $this->fail('El respaldo sin clave debió fallar.');
-        } catch (\RuntimeException $exception) {
-            $this->assertStringContainsString('BACKUP_ARCHIVE_PASSWORD', $exception->getMessage());
-        }
-        $this->assertSame(1, Activity::where('description', 'backup.failed')->count());
+        config(['backup.backup.password' => null, 'app.key' => null]);
+        Artisan::shouldReceive('call')->once()->with('backup:run')->andReturn(0);
+
+        (new RunBackup)->handle();
+
+        $this->assertSame(1, Activity::where('description', 'backup.completed')->count());
+        $this->assertSame(0, Activity::where('description', 'backup.failed')->count());
     }
 
     private function device(): Device
