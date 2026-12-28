@@ -2,12 +2,19 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class RfidTag extends AuditedModel
 {
+    public function scopeAvailable(Builder $query): void
+    {
+        $query->whereNull('removed_at')->whereDoesntHave('activeAssignment')->whereDoesntHave('hikcentralVehicle')
+            ->whereDoesntHave('assignments.provisionings', fn ($q) => $q->where('operation', 'delete')->where('status', '!=', 'applied'));
+    }
+
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);

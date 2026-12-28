@@ -228,7 +228,7 @@ class SyncHikCentralDirectory
     }
 
     /**
-     * Links the tag to the active company vehicle whose plate matches the HikCentral person name or code.
+     * Links the tag to the active vehicle whose identity or plate matches the HikCentral record.
      * Tags already active, or previously revoked from that same vehicle, are left untouched.
      */
     private function assignVehicleTag(string $number, array $row, User $actor): bool
@@ -239,7 +239,7 @@ class SyncHikCentralDirectory
         )));
         $vehicle = Vehicle::where('hikcentral_person_id', $row['personId'])->where('active', true)->first()
             ?? ($candidates === [] ? null : Vehicle::whereIn('plate', $candidates)->where('active', true)->first());
-        if (! $vehicle || ! $vehicle->isCompany()) {
+        if (! $vehicle || ($vehicle->hikcentral_person_id !== null && $vehicle->hikcentral_person_id !== $row['personId'])) {
             return false;
         }
         $history = RfidAssignment::whereHas('tag', fn ($query) => $query->where('number', $number));
@@ -247,7 +247,7 @@ class SyncHikCentralDirectory
             return false;
         }
         try {
-            $this->rfid->assign($number, null, $vehicle->id, [], $actor);
+            $this->rfid->assignHikCentralVehicleTag($number, $vehicle, $actor);
         } catch (ValidationException) {
             return false;
         }

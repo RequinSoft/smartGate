@@ -105,7 +105,7 @@ class AuditLog
             ->whereDoesntHave('roles', fn (Builder $roles) => $roles->whereIn('roles.id', $unallowedRoleIds))
             ->select('users.id');
         $peopleIds = Person::whereIn('company_id', $companyIds)->select('people.id');
-        $vehicleIds = app(CompanyAccess::class)->constrainVehicles(Vehicle::query(), $user)->select('vehicles.id');
+        $vehicleIds = app(CompanyAccess::class)->constrainVehicles(Vehicle::withTrashed(), $user)->select('vehicles.id');
         $deviceIds = Device::whereIn('company_id', $companyIds)->select('devices.id');
         $companyIdsQuery = Company::whereIn('id', $companyIds)->select('companies.id');
         $groupIds = app(CompanyAccess::class)->constrainGroups(Group::query(), $user)->select('groups.id');

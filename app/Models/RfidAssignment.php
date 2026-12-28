@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class RfidAssignment extends AuditedModel
 {
@@ -18,11 +19,16 @@ class RfidAssignment extends AuditedModel
 
     public function vehicle(): BelongsTo
     {
-        return $this->belongsTo(Vehicle::class);
+        return $this->belongsTo(Vehicle::class)->withTrashed();
     }
 
     public function tag(): BelongsTo
     {
         return $this->belongsTo(RfidTag::class, 'rfid_tag_id');
+    }
+
+    public function provisionings(): HasMany
+    {
+        return $this->hasMany(Provisioning::class);
     }
 }

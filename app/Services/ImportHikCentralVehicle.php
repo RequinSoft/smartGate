@@ -36,8 +36,11 @@ class ImportHikCentralVehicle
         $model = $given !== '' && $family !== '' ? $family : null;
 
         DB::transaction(function () use ($row, $plate, $model): void {
-            $byId = Vehicle::where('hikcentral_person_id', $row['personId'])->lockForUpdate()->first();
-            $byPlate = Vehicle::where('plate', $plate)->lockForUpdate()->first();
+            $byId = Vehicle::withTrashed()->where('hikcentral_person_id', $row['personId'])->lockForUpdate()->first();
+            $byPlate = Vehicle::withTrashed()->where('plate', $plate)->lockForUpdate()->first();
+            if ($byId?->trashed() || $byPlate?->trashed()) {
+                return;
+            }
             if ($byId) {
                 if ($byPlate && $byPlate->id !== $byId->id) {
                     throw new RuntimeException('La placa de HikCentral corresponde a otro vehículo en SmartGate.');

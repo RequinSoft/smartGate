@@ -4,9 +4,12 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Vehicle extends AuditedModel
 {
+    use SoftDeletes;
+
     public const OWNERSHIP_TYPES = ['personal' => 'Personal', 'company' => 'De la empresa'];
 
     protected function casts(): array

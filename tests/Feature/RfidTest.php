@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\ProvisionRfid;
 use App\Livewire\RecentEventsTable;
 use App\Livewire\Workspace;
+use App\Models\Company;
 use App\Models\Device;
 use App\Models\Movement;
 use App\Models\Person;
@@ -17,10 +18,12 @@ use App\Services\RecordMovement;
 use App\Services\RfidService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class RfidTest extends TestCase
@@ -74,6 +77,112 @@ class RfidTest extends TestCase
         $assignment = $service->assign($tag->number, $this->person->id, $vehicle->id, [], $this->actor);
         $this->assertSame($vehicle->id, $assignment->vehicle_id);
         $this->assertSame('000123', $assignment->tag->number);
+    }
+
+    public function test_vehicle_lists_show_current_local_and_hikcentral_rfid_numbers(): void
+    {
+        $service = app(RfidService::class);
+        $local = Vehicle::create(['plate' => 'LOCAL', 'ownership' => 'company', 'description' => 'Local']);
+        $assignment = $service->assign('000100', null, $local->id, [], $this->actor);
+        $secondAssignment = $service->assign('100', null, $local->id, [], $this->actor);
+        $reservedTag = RfidTag::create(['number' => '200']);
+        $hik = Vehicle::create(['plate' => 'HIK', 'ownership' => 'company', 'description' => 'HikCentral', 'hikcentral_rfid_tag_id' => $reservedTag->id]);
+        $service->assign('200', null, $hik->id, [], $this->actor);
+        $reservedOnlyTag = RfidTag::create(['number' => '00201']);
+        Vehicle::create(['plate' => 'RESERVED-ONLY', 'description' => 'HikCentral', 'hikcentral_rfid_tag_id' => $reservedOnlyTag->id]);
+        $removedTag = RfidTag::create(['number' => '300', 'removed_at' => now()]);
+        Vehicle::create(['plate' => 'REMOVED', 'description' => 'Retirada', 'hikcentral_rfid_tag_id' => $removedTag->id]);
+        Vehicle::create(['plate' => 'EMPTY', 'description' => 'Sin RFID']);
+        $inactive = Vehicle::create(['plate' => 'INACTIVE', 'ownership' => 'company', 'description' => 'Inactivo']);
+        $service->assign('400', null, $inactive->id, [], $this->actor);
+        $inactive->update(['active' => false]);
+
+        $component = Livewire::test(Workspace::class, ['section' => 'vehicles'])
+            ->assertSee('RFID asignado')
+            ->set('search', 'LOCAL')->assertSeeHtml('<td>000100, 100</td>')
+            ->set('search', 'HIK')->assertSeeHtml('<td>200</td>')
+            ->set('search', 'RESERVED-ONLY')->assertSeeHtml('<td>00201</td>')
+            ->set('search', 'REMOVED')->assertSeeHtml('<td>—</td><td></td><td><div class="actions">')
+            ->set('search', 'EMPTY')->assertSeeHtml('<td>—</td><td></td><td><div class="actions">');
+
+        $service->revoke($assignment->id);
+        $component->set('search', 'LOCAL')->assertSeeHtml('<td>100</td>')->assertDontSee('000100');
+        $service->revoke($secondAssignment->id);
+        $component->call('$refresh')->assertSeeHtml('<td>—</td><td></td><td><div class="actions">');
+
+        Livewire::test(Workspace::class, ['section' => 'inactive-vehicles'])
+            ->assertSee('RFID asignado')->assertSeeHtml('<td>400</td>');
+    }
+
+    public function test_deleting_a_vehicle_revokes_all_cards_and_preserves_history(): void
+    {
+        $service = app(RfidService::class);
+        $tag = RfidTag::create(['number' => '0100']);
+        $vehicle = Vehicle::create(['plate' => 'DELETE-1', 'description' => 'Personal', 'ownership' => 'personal', 'hikcentral_rfid_tag_id' => $tag->id]);
+        $assignment = $service->assign('0100', $this->person->id, $vehicle->id, [$this->device->id], $this->actor);
+        $second = $service->assign('0200', $this->person->id, $vehicle->id, [], $this->actor);
+        $movement = app(RecordMovement::class)->record($this->device, ['serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '0100']);
+
+        Livewire::test(Workspace::class, ['section' => 'vehicles'])
+            ->assertSeeHtml('wire:click="deleteVehicle('.$vehicle->id.')"')
+            ->call('deleteVehicle', $vehicle->id)->assertHasNoErrors()->assertDontSee('DELETE-1');
+
+        $this->assertSoftDeleted('vehicles', ['id' => $vehicle->id, 'hikcentral_rfid_tag_id' => null]);
+        foreach ([$assignment, $second] as $item) {
+            $this->assertNotNull($item->fresh()->revoked_at);
+            $this->assertNull($item->fresh()->active_tag_id);
+            $this->assertSame('DELETE-1', $item->fresh()->vehicle->plate);
+        }
+        $this->assertSame('DELETE-1', $movement->fresh()->vehicle->plate);
+        $this->assertDatabaseHas('provisionings', ['rfid_assignment_id' => $assignment->id, 'operation' => 'delete', 'status' => 'pending']);
+        $this->assertDatabaseHas('activity_log', ['subject_type' => Vehicle::class, 'subject_id' => $vehicle->id, 'description' => 'deleted']);
+        $this->assertNull($tag->fresh()->hikcentralVehicle);
+        $this->assertDatabaseHas('people', ['id' => $this->person->id]);
+        Livewire::test(Workspace::class, ['section' => 'inactive-vehicles'])->assertDontSee('DELETE-1');
+        Livewire::test(Workspace::class, ['section' => 'rfid'])->assertSee('DELETE-1');
+        Livewire::test(RecentEventsTable::class, ['showVehicles' => true])->assertSee('DELETE-1');
+    }
+
+    public function test_deleting_inactive_vehicle_releases_a_reserved_tag_without_an_assignment(): void
+    {
+        $tag = RfidTag::create(['number' => '0300']);
+        $vehicle = Vehicle::create(['plate' => 'INACTIVE', 'description' => 'Inactivo', 'active' => false, 'hikcentral_rfid_tag_id' => $tag->id]);
+
+        Livewire::test(Workspace::class, ['section' => 'inactive-vehicles'])
+            ->call('deleteVehicle', $vehicle->id)->assertHasNoErrors()->assertDontSee('INACTIVE');
+        $this->assertSoftDeleted('vehicles', ['id' => $vehicle->id, 'hikcentral_rfid_tag_id' => null]);
+        $this->assertNull($tag->fresh()->hikcentralVehicle);
+        $replacement = Vehicle::create(['plate' => 'NEW', 'description' => 'Reemplazo', 'ownership' => 'company']);
+        $assignment = app(RfidService::class)->assign('0300', null, $replacement->id, [], $this->actor);
+        $this->assertSame($replacement->id, $assignment->vehicle_id);
+    }
+
+    public function test_deleting_a_vehicle_requires_access_to_the_vehicle_and_all_its_assignments(): void
+    {
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $personAlpha = Person::create(['employee_number' => 'A', 'name' => 'Alfa', 'company_id' => $alpha->id]);
+        $personBeta = Person::create(['employee_number' => 'B', 'name' => 'Beta', 'company_id' => $beta->id]);
+        $vehicle = Vehicle::create(['plate' => 'SHARED', 'ownership' => 'personal', 'description' => 'Compartido']);
+        $first = app(RfidService::class)->assign('100', $personAlpha->id, $vehicle->id, [], $this->actor);
+        $second = app(RfidService::class)->assign('200', $personBeta->id, $vehicle->id, [], $this->actor);
+        $other = Vehicle::create(['plate' => 'OTHER', 'ownership' => 'company', 'company_id' => $beta->id, 'description' => 'Otra empresa']);
+        $allowed = Vehicle::create(['plate' => 'ALLOWED', 'ownership' => 'company', 'company_id' => $alpha->id, 'description' => 'Empresa propia']);
+        $operator = User::factory()->create()->assignRole('Operador');
+
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('deleteVehicle', $vehicle->id)->assertHasErrors('vehicle')
+            ->call('deleteVehicle', $allowed->id)->assertHasNoErrors()
+            ->call('deleteVehicle', $other->id)->assertNotFound();
+        $this->assertSoftDeleted('vehicles', ['id' => $allowed->id]);
+        $this->assertNull($vehicle->fresh()->deleted_at);
+        $this->assertNull($first->fresh()->revoked_at);
+        $this->assertNull($second->fresh()->revoked_at);
+
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        Livewire::actingAs($auditor)->test(Workspace::class, ['section' => 'vehicle-events'])
+            ->call('deleteVehicle', $vehicle->id)->assertForbidden();
     }
 
     public function test_revocation_blocks_reuse_until_remote_deletion_confirmed(): void
@@ -174,8 +283,9 @@ class RfidTest extends TestCase
         $movement = app(RecordMovement::class)->record($this->device, ['serialNo' => 7, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '200']);
         $this->assertSame([null, $company->id], [$movement->person_id, $movement->vehicle_id]);
         RfidTag::create(['number' => '300']);
+        $unassignedPersonal = Vehicle::create(['plate' => 'PER-002', 'description' => 'Sedán libre', 'ownership' => 'personal']);
         Livewire::test(Workspace::class, ['section' => 'rfid'])->assertSee('EMP-001')
-            ->set('number', '300')->set('personId', '')->set('vehicleId', (string) $personal->id)->call('assign')->assertHasErrors('personId');
+            ->set('number', '300')->set('personId', '')->set('vehicleId', (string) $unassignedPersonal->id)->call('assign')->assertHasErrors('personId');
     }
 
     public function test_readers_define_direction_and_dashboard_shows_vehicle_tag_and_passage(): void

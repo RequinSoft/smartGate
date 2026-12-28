@@ -11,6 +11,7 @@ use App\Models\HikCentralDevice;
 use App\Models\HikCentralSync;
 use App\Models\Movement;
 use App\Models\Person;
+use App\Models\Provisioning;
 use App\Models\RfidAssignment;
 use App\Models\RfidTag;
 use App\Models\User;
@@ -450,6 +451,38 @@ class HikCentralSyncTest extends TestCase
         $this->actingAs($admin)->get('/people')->assertOk()->assertDontSee('abc-123')->assertSee('Empleado');
     }
 
+    public function test_vehicle_cards_from_hikcentral_are_assigned_without_a_person_and_revocations_are_respected(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $fleet = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'Vehículos']);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '77']);
+        Person::create(['employee_number' => 'V-1', 'name' => 'PERSONAL-1', 'hikcentral_id' => 'veh-1', 'group_id' => $fleet->id]);
+        Person::create(['employee_number' => 'V-2', 'name' => 'LEGACY-1', 'hikcentral_id' => 'veh-2', 'group_id' => $fleet->id]);
+        $tag = RfidTag::create(['number' => '000101']);
+        $personal = Vehicle::create(['plate' => 'PERSONAL-1', 'description' => 'Personal', 'ownership' => 'personal', 'hikcentral_person_id' => 'veh-1', 'hikcentral_rfid_tag_id' => $tag->id]);
+        $legacy = Vehicle::create(['plate' => 'LEGACY-1', 'description' => 'Sin clasificar', 'hikcentral_person_id' => 'veh-2']);
+        Http::fake([
+            self::BASE.'/person/personList' => $this->listing([
+                ['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'PERSONAL-1', 'orgIndexCode' => '77'],
+                ['personId' => 'veh-2', 'personCode' => 'V-2', 'personName' => 'LEGACY-1', 'orgIndexCode' => '77'],
+            ]),
+            self::BASE.'/person/personCode/personInfo' => fn (Request $request) => Http::response(['code' => '0', 'data' => [
+                'personCode' => $request['personCode'],
+                'personId' => $request['personCode'] === 'V-1' ? 'veh-1' : 'veh-2',
+                'cards' => [['cardNo' => $request['personCode'] === 'V-1' ? '000101' : '000102']],
+            ]]),
+        ]);
+        $directory = app(SyncHikCentralDirectory::class);
+        $this->assertSame(2, $directory->cards($admin)['vehicle_assigned']);
+        $this->assertDatabaseHas('rfid_assignments', ['vehicle_id' => $personal->id, 'person_id' => null, 'rfid_tag_id' => $tag->id, 'revoked_at' => null]);
+        $this->assertDatabaseHas('rfid_assignments', ['vehicle_id' => $legacy->id, 'person_id' => null, 'rfid_tag_id' => RfidTag::where('number', '000102')->sole()->id, 'revoked_at' => null]);
+        $this->assertSame(0, $directory->cards($admin)['vehicle_assigned']);
+        app(RfidService::class)->revoke(RfidAssignment::where('vehicle_id', $personal->id)->sole()->id);
+        $this->assertSame(0, $directory->cards($admin)['vehicle_assigned']);
+        $this->assertDatabaseMissing('rfid_assignments', ['vehicle_id' => $personal->id, 'revoked_at' => null]);
+        $this->assertDatabaseCount('rfid_assignments', 2);
+    }
+
     public function test_groups_sync_imports_already_linked_people_after_a_vehicle_group_is_selected(): void
     {
         $fleet = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'Vehículos']);
@@ -462,6 +495,26 @@ class HikCentralSyncTest extends TestCase
         app(SyncHikCentralDirectory::class)->groups();
         $this->assertDatabaseHas('vehicles', ['plate' => 'ABC-123', 'hikcentral_person_id' => 'veh-1']);
         $this->assertFalse(Person::where('hikcentral_id', 'veh-1')->sole()->active);
+    }
+
+    public function test_vehicle_import_does_not_restore_deleted_vehicles_by_identity_or_plate(): void
+    {
+        Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '77', 'name' => 'Vehículos']);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '77']);
+        $byId = Vehicle::create(['plate' => 'OLD-1', 'description' => 'Eliminado', 'hikcentral_person_id' => 'veh-1']);
+        $byPlate = Vehicle::create(['plate' => 'OLD-2', 'description' => 'Eliminado']);
+        $byId->delete();
+        $byPlate->delete();
+        Http::fake([self::BASE.'/person/personList' => $this->listing([
+            ['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'OLD-1', 'orgIndexCode' => '77'],
+            ['personId' => 'veh-2', 'personCode' => 'V-2', 'personName' => 'OLD-2', 'orgIndexCode' => '77'],
+        ])]);
+
+        app(ImportPeople::class)->run();
+        $this->assertSame(0, Vehicle::count());
+        $this->assertDatabaseCount('vehicles', 2);
+        $this->assertSoftDeleted('vehicles', ['id' => $byId->id]);
+        $this->assertSoftDeleted('vehicles', ['id' => $byPlate->id]);
     }
 
     public function test_vehicle_import_refuses_conflicting_hikcentral_identity(): void
@@ -625,6 +678,13 @@ class HikCentralSyncTest extends TestCase
                 ->call('saveVehicle')->assertHasNoErrors()->assertSet('showVehicleModal', false);
             $vehicle = Vehicle::where('plate', 'ABC-'.strtoupper($ownership))->firstOrFail();
             $this->assertSame('remote-'.$ownership, $vehicle->hikcentral_person_id);
+            $this->assertDatabaseHas('rfid_assignments', [
+                'vehicle_id' => $vehicle->id,
+                'person_id' => null,
+                'rfid_tag_id' => $vehicle->hikcentral_rfid_tag_id,
+                'active_tag_id' => $vehicle->hikcentral_rfid_tag_id,
+                'revoked_at' => null,
+            ]);
             $component->call('editVehicle', $vehicle->id)->set('vehicleModel', 'Corolla')
                 ->call('saveVehicle')->assertHasNoErrors();
             $this->assertSame('Corolla', $vehicle->fresh()->model);
@@ -751,8 +811,13 @@ class HikCentralSyncTest extends TestCase
         Vehicle::create(['plate' => 'RESERVED', 'ownership' => 'company', 'description' => 'Reserved vehicle', 'hikcentral_rfid_tag_id' => $reserved->id]);
         $assigned = RfidTag::create(['number' => '007777']);
         RfidAssignment::create(['rfid_tag_id' => $assigned->id, 'active_tag_id' => $assigned->id, 'assigned_by' => $admin->id, 'assigned_at' => now()]);
+        $person = Person::create(['employee_number' => 'P-1', 'name' => 'Persona']);
+        $pending = app(RfidService::class)->assign('006666', $person->id, null, [], $admin);
+        app(RfidService::class)->revoke($pending->id);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'Test']);
+        Provisioning::create(['rfid_assignment_id' => $pending->id, 'device_id' => $device->id, 'operation' => 'delete', 'status' => 'pending']);
         $component->assertViewHas('vehicleRfidTags', fn ($tags) => $tags->pluck('id')->all() === [RfidTag::where('number', '000123')->sole()->id]);
-        foreach ([$removed, $reserved, $assigned] as $tag) {
+        foreach ([$removed, $reserved, $assigned, $pending->tag] as $tag) {
             $component->set('vehicleRfidId', (string) $tag->id)->call('saveVehicle')->assertHasErrors('vehicleRfidId');
         }
         Http::assertNothingSent();

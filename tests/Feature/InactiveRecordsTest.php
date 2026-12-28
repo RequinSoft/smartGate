@@ -160,16 +160,17 @@ class InactiveRecordsTest extends TestCase
         $legacy = Vehicle::create($details + ['plate' => 'OLD-001']);
         Vehicle::create($details + ['plate' => 'PER-001', 'ownership' => 'personal']);
         Vehicle::create($details + ['plate' => 'EMP-001', 'ownership' => 'company', 'company_id' => $company->id, 'active' => false]);
+        Vehicle::create($details + ['plate' => 'OLD-OFF', 'active' => false]);
 
         Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'vehicles'])
-            ->assertSee('Sin clasificar')->assertSeeHtml('<td>Personal</td>')
+            ->assertSee('Sin clasificar')->assertSee('Falta definir si el vehículo es personal o de la empresa')->assertSeeHtml('<td>Personal</td>')
             ->call('editVehicle', $legacy->id)->assertSet('vehicleOwnership', '')
             ->set('vehicleOwnership', 'company')->set('vehicleCompanyId', (string) $company->id)->call('saveVehicle')->assertHasNoErrors()
-            ->assertSeeHtml('<td>De la empresa</td>')
+            ->assertSeeHtml('<td>De la empresa</td>')->assertDontSee('Falta definir si el vehículo es personal o de la empresa')
             ->call('createVehicle')->assertSet('vehicleOwnership', '');
         $this->assertSame('company', $legacy->fresh()->ownership);
 
         Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'inactive-vehicles'])
-            ->assertSeeHtml('<td>De la empresa</td>');
+            ->assertSeeHtml('<td>De la empresa</td>')->assertSee('Sin clasificar: definir personal/empresa');
     }
 }

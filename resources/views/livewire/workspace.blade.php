@@ -79,9 +79,10 @@
                 <x-input label="Buscar placa" wire:model.live.debounce.400ms="search" />
                 @if($section === 'vehicles')<button type="button" wire:click="createVehicle">+ Añadir vehículo</button>@endif
             </div>
-            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Placa</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Versión</th><th>Color</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="vehicle-{{ $row->id }}"><td><img class="vehicle-photo" src="{{ $row->photo_path ? route('vehicles.photo', $row) : asset('images/default-vehicle.svg') }}" alt="Fotografía de {{ $row->plate }}"></td><td>{{ $row->plate }}</td><td>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership] ?? 'Sin clasificar' }}</td><td>{{ $row->brand ?? '—' }}</td><td>{{ $row->model ?? '—' }}</td><td>{{ $row->version ?? '—' }}</td><td>{{ $row->color ?? '—' }}</td><td><button class="secondary" wire:click="editVehicle({{ $row->id }})">Editar</button></td></tr>
-                @empty<tr><td colspan="8" class="empty">{{ $section === 'vehicles' ? 'No hay vehículos activos.' : 'No hay vehículos inactivos.' }}</td></tr>@endforelse
+            @error('vehicle')<div role="alert" class="alert error">{{ $message }}</div>@enderror
+            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Placa</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Versión</th><th>Color</th><th>RFID asignado</th><th></th></tr></thead><tbody>
+                @forelse($rows as $row)<tr wire:key="vehicle-{{ $row->id }}"><td><img class="vehicle-photo" src="{{ $row->photo_path ? route('vehicles.photo', $row) : asset('images/default-vehicle.svg') }}" alt="Fotografía de {{ $row->plate }}"></td><td>{{ $row->plate }}</td>@if(isset(\App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership]))<td>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership] }}</td>@else<td><span class="badge badge-denied" title="Falta definir si el vehículo es personal o de la empresa"><span aria-hidden="true">⚠</span> Sin clasificar: definir personal/empresa</span></td>@endif<td>{{ $row->brand ?? '—' }}</td><td>{{ $row->model ?? '—' }}</td><td>{{ $row->version ?? '—' }}</td><td>{{ $row->color ?? '—' }}</td><td>{{ $row->assignments->pluck('tag.number')->push($row->hikcentralRfidTag?->number)->filter(fn ($number) => $number !== null)->uniqueStrict()->implode(', ') }}</td><td><div class="actions"><button class="secondary" wire:click="editVehicle({{ $row->id }})">Editar</button><button type="button" class="danger" wire:click="deleteVehicle({{ $row->id }})" data-confirm="¿Eliminar este vehículo de SmartGate? Se revocarán sus tarjetas, incluso las compartidas con personas, y se solicitará su baja en los equipos donde SmartGate las haya enviado. HikCentral no se modificará: allí las tarjetas pueden seguir activas." wire:loading.attr="disabled" wire:target="deleteVehicle">Eliminar</button></div></td></tr>
+                @empty<tr><td colspan="9" class="empty">{{ $section === 'vehicles' ? 'No hay vehículos activos.' : 'No hay vehículos inactivos.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showVehicleModal)
@@ -191,9 +192,10 @@
                         <option value="">Seleccionar…</option>
                         @foreach($rfidTags as $item)<option value="{{ $item->number }}">{{ $item->number }}{{ $item->for_vehicles ? ' · vehículo' : '' }}</option>@endforeach
                     </x-select>
+                    <x-input label="Buscar persona por nombre" wire:model.live.debounce.300ms="personSearch" />
                     <x-select label="Persona responsable" wire:model="personId">
                         <option value="">Sin persona (solo vehículos de la empresa)</option>
-                        @foreach($people->where('active', true) as $item)<option value="{{ $item->id }}">{{ $item->employee_number }} · {{ $item->name }}</option>@endforeach
+                        @foreach($assignmentPeople as $item)<option value="{{ $item->id }}">{{ $item->employee_number }} · {{ $item->name }}</option>@endforeach
                     </x-select>
                     <x-select label="Vehículo (opcional)" wire:model="vehicleId"><option value="">Sin vehículo</option>@foreach($vehicles->where('active', true) as $item)<option value="{{ $item->id }}">{{ $item->plate }} · {{ \App\Models\Vehicle::OWNERSHIP_TYPES[$item->ownership] ?? 'Sin tipo' }}</option>@endforeach</x-select>
                 </div>

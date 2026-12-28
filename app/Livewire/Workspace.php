@@ -193,6 +193,8 @@ class Workspace extends Component
 
     public string $personId = '';
 
+    public string $personSearch = '';
+
     public string $vehicleId = '';
 
     public array $deviceIds = [];
@@ -504,9 +506,14 @@ class Workspace extends Component
         $this->resetPage();
     }
 
+    public function updatedPersonSearch(): void
+    {
+        $this->personId = '';
+    }
+
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
     }
 
@@ -701,6 +708,43 @@ class Workspace extends Component
         $this->resetForm();
     }
 
+    public function deleteVehicle(int $id): void
+    {
+        Gate::authorize('vehicles.manage');
+        $this->resetErrorBag('vehicle');
+        $deleted = DB::transaction(function () use ($id): bool {
+            $access = app(CompanyAccess::class);
+            $user = auth()->user();
+            $vehicle = $access->constrainVehicles(Vehicle::lockForUpdate(), $user)->findOrFail($id);
+            $assignments = $vehicle->assignments()->whereNull('revoked_at')->lockForUpdate()->get();
+            $visible = $access->constrainAssignments(RfidAssignment::query(), $user)
+                ->whereIn('id', $assignments->modelKeys())->count();
+            if ($visible !== $assignments->count()) {
+                return false;
+            }
+            foreach ($assignments as $assignment) {
+                app(RfidService::class)->revoke($assignment->id);
+            }
+            if ($vehicle->hikcentral_rfid_tag_id !== null) {
+                $vehicle->update(['hikcentral_rfid_tag_id' => null]);
+            }
+            $vehicle->delete();
+            Audit::record('deleted', $vehicle, ['before' => $vehicle->attributesToArray()]);
+
+            return true;
+        });
+        if (! $deleted) {
+            $this->addError('vehicle', 'No se puede eliminar el vehículo porque tiene asignaciones RFID de otra empresa.');
+
+            return;
+        }
+        if ($this->editingId === $id) {
+            $this->closeVehicleModal();
+        }
+        $this->resetPage();
+        $this->notify('Vehículo eliminado de SmartGate; las revocaciones en equipos se procesan en cola.');
+    }
+
     public function saveVehicle(): void
     {
         Gate::authorize('vehicles.manage');
@@ -749,8 +793,8 @@ class Workspace extends Component
                 ]);
                 if (! $vehicle->exists) {
                     $tag = app(CompanyAccess::class)->constrainRfidTags(RfidTag::query(), auth()->user())
-                        ->whereKey($this->vehicleRfidId)->lockForUpdate()->first();
-                    if (! $tag || $tag->removed_at !== null || $tag->activeAssignment || $tag->hikcentralVehicle) {
+                        ->available()->whereKey($this->vehicleRfidId)->lockForUpdate()->first();
+                    if (! $tag) {
                         throw ValidationException::withMessages(['vehicleRfidId' => 'Seleccione un RFID disponible de una empresa autorizada.']);
                     }
                     if ($vehicle->isCompany() && $tag->company_id !== null && $tag->company_id !== $vehicle->company_id) {
@@ -760,6 +804,9 @@ class Workspace extends Component
                     $vehicle->hikcentral_person_id = app(ExportHikCentralVehicle::class)->create($vehicle, $tag);
                 }
                 $vehicle->save();
+                if (isset($tag)) {
+                    app(RfidService::class)->assignHikCentralVehicleTag($tag->number, $vehicle, auth()->user());
+                }
             });
         } catch (Throwable $exception) {
             if ($newPhotoPath && ! Storage::disk('local')->delete($newPhotoPath)) {
@@ -861,7 +908,7 @@ class Workspace extends Component
 
             return;
         }
-        $service->assign($this->number, $this->personId ? (int) $this->personId : null, $this->vehicleId ? (int) $this->vehicleId : null, $this->deviceIds, auth()->user());
+        $service->assign($this->number, $this->personId ? (int) $this->personId : null, $this->vehicleId ? (int) $this->vehicleId : null, $this->deviceIds, auth()->user(), requireAvailableVehicle: true);
         $this->closeAssignmentModal();
         $this->notify('RFID asignado localmente. Verifique la confirmación de cada dispositivo.');
     }
@@ -1518,6 +1565,10 @@ class Workspace extends Component
                 ->when(($vehicleGroups = app(ApplyGroupStatus::class)->vehicleGroupIds()) !== [], fn ($q) => $q->where(fn ($q) => $q->whereNull('group_id')->orWhereNotIn('group_id', $vehicleGroups)))
                 ->where(fn ($q) => $q->where('name', 'like', '%'.$this->search.'%')->orWhere('employee_number', 'like', '%'.$this->search.'%'))->orderBy('name')->paginate(20),
             'vehicles', 'inactive-vehicles' => $access->constrainVehicles(Vehicle::query(), $user)
+                ->with([
+                    'assignments' => fn ($q) => $q->whereNull('revoked_at')->with('tag')->orderBy('id'),
+                    'hikcentralRfidTag' => fn ($q) => $q->whereNull('removed_at'),
+                ])
                 ->where('active', $this->section === 'vehicles')->where('plate', 'like', '%'.$this->search.'%')->orderBy('plate')->paginate(20),
             'companies' => $access->constrain(Company::query(), 'companies.id', $user)
                 ->when($this->search !== '', fn ($query) => $query->whereAny(['name', 'short_name', 'location'], 'like', '%'.$this->search.'%'))
@@ -1555,18 +1606,26 @@ class Workspace extends Component
             'hikcentralSyncStatus' => $this->section === 'integrations' ? HikCentralSync::all()->keyBy('resource') : collect(),
             'hikcentralSyncHistory' => $this->section === 'logs-hikcentral' ? $this->hikcentralSyncHistory() : collect(),
             'inactiveSummary' => $this->section === 'inactive-summary' ? $this->inactiveSummary() : [],
-            'rfidTags' => $this->section === 'rfid' ? $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')->orderBy('number')->get() : collect(),
+            'rfidTags' => $this->section === 'rfid' && $this->showAssignmentModal
+                ? $access->constrainRfidTags(RfidTag::query(), $user)->available()->orderBy('number')->get() : collect(),
             'vehicleRfidTags' => $this->section === 'vehicles' && $this->showVehicleModal && $this->editingId === null
-                ? $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')
-                    ->whereDoesntHave('activeAssignment')->whereDoesntHave('hikcentralVehicle')
+                ? $access->constrainRfidTags(RfidTag::query(), $user)->available()
                     ->when($this->vehicleOwnership === 'company' && $this->vehicleCompanyId !== '',
                         fn ($query) => $query->where(fn ($tags) => $tags->whereNull('company_id')->orWhere('company_id', $this->vehicleCompanyId)))
                     ->orderBy('number')->get(['id', 'number'])
                 : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),
-            'people' => in_array($this->section, ['rfid', 'movements']) ? $access->constrain(Person::query(), 'people.company_id', $user)->orderBy('name')->get() : collect(),
-            'vehicles' => in_array($this->section, ['rfid', 'movements']) ? $access->constrainVehicles(Vehicle::query(), $user)->orderBy('plate')->get() : collect(),
+            'assignmentPeople' => $this->section === 'rfid' && $this->showAssignmentModal
+                ? $access->constrain(Person::query(), 'people.company_id', $user)->where('active', true)
+                    ->where('name', 'like', '%'.$this->personSearch.'%')->orderBy('name')->get() : collect(),
+            'people' => $this->section === 'movements' ? $access->constrain(Person::query(), 'people.company_id', $user)->orderBy('name')->get() : collect(),
+            'vehicles' => in_array($this->section, ['rfid', 'movements'])
+                ? $access->constrainVehicles(Vehicle::query(), $user)
+                    ->when($this->section === 'rfid', fn ($q) => $q->where('active', true)
+                        ->whereDoesntHave('assignments', fn ($q) => $q->whereNull('revoked_at'))
+                        ->whereDoesntHave('hikcentralRfidTag', fn ($q) => $q->whereNull('removed_at')))
+                    ->orderBy('plate')->get() : collect(),
             'devices' => in_array($this->section, ['rfid', 'movements']) ? $access->constrain(Device::query(), 'devices.company_id', $user)->orderBy('name')->get() : collect(),
             'provisionings' => $this->section === 'rfid' ? Provisioning::with(['device', 'assignment.tag'])
                 ->whereHas('assignment', fn ($query) => $access->constrainAssignments($query, $user))
