@@ -346,11 +346,13 @@
         @can('devices.manage')
         <section class="card">
             <h2>Lectores</h2>
-            <p class="muted">Los lectores de cada equipo se detectan automáticamente con los eventos recibidos (HikCentral no permite listarlos). Defina cuál registra entradas y cuál salidas; el sentido se propone a partir del nombre del lector. Si un lector queda «No determinado» se usa el sentido del dispositivo. Al cambiarlo se corrigen también los movimientos ya registrados de ese lector.</p>
-            <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Puerta</th><th>Lector</th><th>Último evento</th><th>Sentido</th></tr></thead><tbody>
+            <p class="muted">Los lectores de cada equipo se detectan automáticamente con los eventos recibidos (HikCentral no permite listarlos). Defina cuál registra entradas y cuál salidas; el sentido se propone a partir del nombre del lector. Si un lector queda «No determinado» se usa el sentido del dispositivo. Al cambiarlo se corrigen también los movimientos ya registrados de ese lector. Vincule en Pareja de carril los lectores enfrentados del mismo equipo para agrupar sus lecturas de vehículos.</p>
+            @error('readerPair')<div role="alert" class="alert error">{{ $message }}</div>@enderror
+            <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Puerta</th><th>Lector</th><th>Último evento</th><th>Sentido</th><th>Pareja de carril</th></tr></thead><tbody>
                 @forelse($deviceReaders as $reader)<tr wire:key="reader-{{ $reader->id }}"><td>{{ $reader->device->name }}</td><td>{{ $reader->door_name ?? '—' }}</td><td>{{ $reader->label() }}<br><small>ID {{ $reader->external_id }}</small></td><td>{{ $reader->last_seen_at ? \App\Support\Settings::local($reader->last_seen_at) : '—' }}</td>
-                    <td><select aria-label="Sentido de {{ $reader->label() }}" wire:change="setReaderDirection({{ $reader->id }}, $event.target.value)">@foreach(\App\Models\DeviceReader::DIRECTIONS as $value => $label)<option value="{{ $value }}" @selected($reader->direction === $value)>{{ $label }}</option>@endforeach</select></td></tr>
-                @empty<tr><td colspan="5" class="empty">Aún no se han detectado lectores. Aparecerán al recibir eventos de los equipos.</td></tr>@endforelse
+                    <td><select aria-label="Sentido de {{ $reader->label() }}" wire:change="setReaderDirection({{ $reader->id }}, $event.target.value)">@foreach(\App\Models\DeviceReader::DIRECTIONS as $value => $label)<option value="{{ $value }}" @selected($reader->direction === $value)>{{ $label }}</option>@endforeach</select></td>
+                    <td><select aria-label="Pareja de carril de {{ $reader->label() }}" wire:change="setReaderPair({{ $reader->id }}, $event.target.value)" wire:loading.attr="disabled" wire:target="setReaderPair"><option value="">Sin pareja</option>@foreach($deviceReaders->where('device_id', $reader->device_id) as $candidate)@if($candidate->id !== $reader->id && ($candidate->paired_reader_id === null || (int) $candidate->paired_reader_id === $reader->id))<option value="{{ $candidate->id }}" @selected((int) $reader->paired_reader_id === $candidate->id)>{{ $candidate->label() }} · {{ $candidate->door_name ?? 'Sin puerta' }}</option>@endif @endforeach</select></td></tr>
+                @empty<tr><td colspan="6" class="empty">Aún no se han detectado lectores. Aparecerán al recibir eventos de los equipos.</td></tr>@endforelse
             </tbody></table></div>
         </section>
         @endcan
@@ -553,7 +555,7 @@
         @if($section === 'vehicle-events')
             <section class="card">
                 <h2>Entradas y salidas con tag</h2>
-                <p class="muted small">Últimos 20 pasos de vehículos. La primera lectura y las del mismo tag en el mismo acceso durante los cinco minutos siguientes cuentan como un paso; el primer lector válido indica el sentido. Se actualiza cada 30 segundos.</p>
+                <p class="muted small">Últimos 20 pasos de vehículos. Las lecturas del mismo tag y vehículo en un acceso o pareja de lectores durante los 180 segundos siguientes a la primera cuentan como un paso. En una pareja, el primer lector indica el sentido. Se actualiza cada 30 segundos.</p>
                 <livewire:recent-events-table :show-vehicles="true" />
             </section>
         @elseif($section === 'people-events')

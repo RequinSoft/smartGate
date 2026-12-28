@@ -13,7 +13,7 @@ class RecentAccessPassages
 {
     public const PEOPLE_WINDOW_SECONDS = 10;
 
-    public const VEHICLE_WINDOW_SECONDS = 300;
+    public const VEHICLE_WINDOW_SECONDS = 180;
 
     /**
      * @return list<array{movement: Movement, label: string}>
@@ -170,7 +170,7 @@ class RecentAccessPassages
 
     /**
      * @param  list<Movement>  $readings
-     * @return list<array{start: int, first: Movement, valid: ?Movement, ambiguous: bool}>
+     * @return list<array{start: int, first: Movement, valid: ?Movement, ambiguous: bool, paired: bool}>
      */
     private function groupReadings(array $readings, bool $showVehicles): array
     {
@@ -183,7 +183,8 @@ class RecentAccessPassages
             $index = $key !== null ? ($active[$key] ?? null) : null;
             if ($index === null || $time - $groups[$index]['start'] > $window) {
                 $index = count($groups);
-                $groups[$index] = ['start' => $time, 'first' => $movement, 'valid' => null, 'ambiguous' => false];
+                $groups[$index] = ['start' => $time, 'first' => $movement, 'valid' => null, 'ambiguous' => false,
+                    'paired' => $showVehicles && $movement->reader?->paired_reader_id !== null];
                 if ($key !== null) {
                     $active[$key] = $index;
                 }
@@ -210,10 +211,15 @@ class RecentAccessPassages
             return null;
         }
 
+        $reader = $movement->reader;
+        $access = $showVehicles && $reader?->paired_reader_id !== null
+            ? ['pair', min((int) $reader->id, (int) $reader->paired_reader_id), max((int) $reader->id, (int) $reader->paired_reader_id)]
+            : ['door', $reader?->door_index_code ?: ($reader?->door_name ?: $movement->location)];
+
         return json_encode([
             $movement->card_number,
             $movement->device_id,
-            $movement->reader?->door_index_code ?: ($movement->reader?->door_name ?: $movement->location),
+            $access,
             $showVehicles ? $movement->vehicle_id : $movement->person_id,
         ], JSON_THROW_ON_ERROR);
     }
@@ -230,6 +236,16 @@ class RecentAccessPassages
      */
     private function passage(array $burst): array
     {
+        if ($burst['paired'] ?? false) {
+            $movement = $burst['first'];
+
+            return ['movement' => $movement, 'label' => match (true) {
+                HikCentralEventTypes::outcome($movement->event_type) === 'denied' => $movement->passage(),
+                $burst['ambiguous'] && $burst['valid']?->occurred_at->equalTo($movement->occurred_at) => 'Sentido no determinado',
+                $this->hasValidDirection($movement) => $movement->direction === 'entry' ? 'Entró' : 'Salió',
+                default => 'Sentido no determinado',
+            }];
+        }
         $movement = $burst['valid'] ?? $burst['first'];
 
         return ['movement' => $movement, 'label' => match (true) {

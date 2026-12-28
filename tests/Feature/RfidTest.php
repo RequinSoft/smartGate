@@ -7,6 +7,7 @@ use App\Livewire\RecentEventsTable;
 use App\Livewire\Workspace;
 use App\Models\Company;
 use App\Models\Device;
+use App\Models\DeviceReader;
 use App\Models\Movement;
 use App\Models\Person;
 use App\Models\Provisioning;
@@ -383,7 +384,7 @@ class RfidTest extends TestCase
             ->assertDontSee('Responsable Beta');
     }
 
-    public function test_vehicle_readings_within_five_minutes_are_one_passage(): void
+    public function test_vehicle_readings_within_180_seconds_are_one_passage(): void
     {
         $tag = '00042';
         $vehicle = Vehicle::create(['plate' => 'AUTO-42', 'description' => 'Pickup', 'ownership' => 'personal']);
@@ -397,8 +398,8 @@ class RfidTest extends TestCase
             'cardNo' => $tag,
         ]);
         $first = $record(1, 0);
-        $withinWindow = $record(2, 300);
-        $nextPassage = $record(3, 600);
+        $withinWindow = $record(2, 180);
+        $nextPassage = $record(3, 181);
 
         Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
             ->assertSeeHtml('wire:key="recent-event-'.$first->id.'"')
@@ -408,6 +409,117 @@ class RfidTest extends TestCase
             ->assertSeeHtml('wire:key="tag-reading-'.$first->id.'"')
             ->assertSeeHtml('wire:key="tag-reading-'.$withinWindow->id.'"')
             ->assertDontSeeHtml('wire:key="tag-reading-'.$nextPassage->id.'"');
+    }
+
+    public function test_paired_readers_combine_opposite_vehicle_reads_for_180_seconds_from_the_first(): void
+    {
+        $vehicle = Vehicle::create(['plate' => 'PAIR-1', 'description' => 'Camioneta', 'ownership' => 'personal']);
+        $service = app(RfidService::class);
+        $service->assign('100', $this->person->id, $vehicle->id, [], $this->actor);
+        $service->assign('200', $this->person->id, $vehicle->id, [], $this->actor);
+        $time = now()->startOfSecond();
+        $record = fn (int $id, int $seconds, int $reader, string $card = '100') => app(RecordMovement::class)->record($this->device, [
+            'serialNo' => $id, 'time' => $time->copy()->addSeconds($seconds)->toIso8601String(),
+            'major' => 5, 'minor' => 1, 'cardNo' => $card, 'cardReaderNo' => $reader,
+        ]);
+        $first = $record(1, 0, 1);
+        $opposite = $record(2, 9, 2);
+        $boundary = $record(3, 180, 2);
+        $next = $record(4, 181, 1);
+        $otherDoor = $record(5, 10, 3);
+        $otherTag = $record(6, 11, 2, '200');
+        $laterEntry = $record(7, 400, 2);
+        $laterExit = $record(8, 409, 1);
+        $first->reader->update(['door_index_code' => 'door-exit', 'direction' => 'exit']);
+        $opposite->reader->update(['door_index_code' => 'door-entry', 'direction' => 'entry']);
+        $otherDoor->reader->update(['door_index_code' => 'other-door']);
+        $first->update(['direction' => 'exit']);
+        $next->update(['direction' => 'exit']);
+        $laterExit->update(['direction' => 'exit']);
+
+        $panel = Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSeeHtml('wire:key="recent-event-'.$first->id.'"')
+            ->assertSeeHtml('wire:key="recent-event-'.$opposite->id.'"');
+        Livewire::test(Workspace::class, ['section' => 'devices'])
+            ->assertSee('Pareja de carril')
+            ->call('setReaderPair', $first->reader->id, (string) $opposite->reader->id)->assertHasNoErrors();
+        $this->assertSame($opposite->reader->id, $first->reader->fresh()->paired_reader_id);
+        $this->assertSame($first->reader->id, $opposite->reader->fresh()->paired_reader_id);
+
+        $panel->call('$refresh')
+            ->assertViewHas('recentPassages', function (array $passages) use ($first, $opposite, $boundary, $next, $otherDoor, $otherTag, $laterEntry, $laterExit): bool {
+                $byId = collect($passages)->keyBy(fn ($passage) => $passage['movement']->id);
+
+                return $byId->count() === 5 && $byId->get($first->id)['label'] === 'Salió'
+                    && ! $byId->has($opposite->id) && ! $byId->has($boundary->id)
+                    && $byId->has($next->id) && $byId->has($otherDoor->id) && $byId->has($otherTag->id)
+                    && $byId->get($laterEntry->id)['label'] === 'Entró' && ! $byId->has($laterExit->id);
+            })
+            ->call('showReadings', $first->id)
+            ->assertSeeHtml('wire:key="tag-reading-'.$first->id.'"')
+            ->assertSeeHtml('wire:key="tag-reading-'.$opposite->id.'"')
+            ->assertSeeHtml('wire:key="tag-reading-'.$boundary->id.'"')
+            ->assertDontSeeHtml('wire:key="tag-reading-'.$next->id.'"')
+            ->assertDontSeeHtml('wire:key="tag-reading-'.$otherDoor->id.'"')
+            ->assertDontSeeHtml('wire:key="tag-reading-'.$otherTag->id.'"');
+        $this->assertDatabaseCount('movements', 8);
+    }
+
+    public function test_paired_readers_do_not_replace_an_unknown_first_direction_with_the_second(): void
+    {
+        $vehicle = Vehicle::create(['plate' => 'PAIR-2', 'description' => 'Automóvil', 'ownership' => 'personal']);
+        app(RfidService::class)->assign('123', $this->person->id, $vehicle->id, [], $this->actor);
+        $time = now()->startOfSecond();
+        $first = app(RecordMovement::class)->record($this->device, [
+            'serialNo' => 1, 'time' => $time->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '123', 'cardReaderNo' => 1,
+        ]);
+        $second = app(RecordMovement::class)->record($this->device, [
+            'serialNo' => 2, 'time' => $time->addSeconds(9)->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '123', 'cardReaderNo' => 2,
+        ]);
+        $first->update(['direction' => 'unknown']);
+        $second->update(['direction' => 'exit']);
+        Livewire::test(Workspace::class, ['section' => 'devices'])
+            ->call('setReaderPair', $first->reader->id, (string) $second->reader->id)->assertHasNoErrors();
+        $panel = Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSeeHtml('wire:key="recent-event-'.$first->id.'"')
+            ->assertDontSeeHtml('wire:key="recent-event-'.$second->id.'"')
+            ->assertSee('Sentido no determinado')->assertDontSee('Salió');
+        $first->update(['direction' => 'exit', 'event_type' => '197635']);
+        $panel->call('$refresh')->assertSee('Salida denegada')->assertDontSee('Salió');
+    }
+
+    public function test_reader_pairs_are_reciprocal_scoped_and_can_be_changed(): void
+    {
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $this->device->update(['company_id' => $alpha->id]);
+        $otherDevice = Device::create(['name' => 'Otro', 'model' => 'Test', 'company_id' => $beta->id]);
+        $readers = collect(range(1, 4))->map(fn (int $id) => DeviceReader::create(['device_id' => $this->device->id, 'external_id' => (string) $id]));
+        [$first, $second, $third, $fourth] = $readers;
+        $other = DeviceReader::create(['device_id' => $otherDevice->id, 'external_id' => '5']);
+        $operator = User::factory()->create()->assignRole('Operador')->givePermissionTo('devices.manage');
+        $component = Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'devices'])
+            ->call('setReaderPair', $first->id, (string) $second->id)->assertHasNoErrors()
+            ->call('setReaderPair', $third->id, (string) $fourth->id)->assertHasNoErrors()
+            ->call('setReaderPair', $first->id, (string) $third->id)->assertHasErrors('readerPair');
+        $this->assertSame($second->id, $first->fresh()->paired_reader_id);
+        $component->call('setReaderPair', $first->id, (string) $other->id)->assertHasErrors('readerPair')
+            ->call('setReaderPair', $first->id, (string) $first->id)->assertHasErrors('readerPair')
+            ->call('setReaderPair', $first->id, '')->assertHasNoErrors();
+        $this->assertNull($first->fresh()->paired_reader_id);
+        $this->assertNull($second->fresh()->paired_reader_id);
+        $component->call('setReaderPair', $second->id, (string) $first->id)->assertHasNoErrors()
+            ->call('setReaderPair', $third->id, '')->assertHasNoErrors()
+            ->call('setReaderPair', $first->id, (string) $third->id)->assertHasNoErrors();
+        $this->assertNull($second->fresh()->paired_reader_id);
+        $this->assertSame($third->id, $first->fresh()->paired_reader_id);
+        $this->assertSame($first->id, $third->fresh()->paired_reader_id);
+        $component
+            ->call('setReaderPair', $other->id, (string) $first->id)->assertNotFound();
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        Livewire::actingAs($auditor)->test(Workspace::class, ['section' => 'vehicle-events'])
+            ->call('setReaderPair', $first->id, '')->assertForbidden();
     }
 
     public function test_close_reads_of_the_same_tag_show_the_first_valid_direction_and_keep_the_full_history(): void

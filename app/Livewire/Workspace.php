@@ -956,6 +956,53 @@ class Workspace extends Component
         $this->notify('Sentido del lector actualizado.');
     }
 
+    public function setReaderPair(int $id, string $pairedId): void
+    {
+        Gate::authorize('devices.manage');
+        $this->resetErrorBag('readerPair');
+        if ($pairedId !== '' && (! ctype_digit($pairedId) || (int) $pairedId < 1 || (int) $pairedId === $id)) {
+            $this->addError('readerPair', 'Seleccione otro lector del mismo equipo.');
+
+            return;
+        }
+        $updated = DB::transaction(function () use ($id, $pairedId): bool {
+            $reader = DeviceReader::whereHas('device', fn ($query) => app(CompanyAccess::class)
+                ->constrain($query, 'devices.company_id', auth()->user()))->findOrFail($id);
+            $readers = DeviceReader::where('device_id', $reader->device_id)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $reader = $readers->get($id);
+            if (! $reader) {
+                abort(404);
+            }
+            $partner = $pairedId !== '' ? $readers->get((int) $pairedId) : null;
+            if ($pairedId !== '' && (! $partner || ($partner->paired_reader_id !== null && (int) $partner->paired_reader_id !== $id))) {
+                return false;
+            }
+            if ((int) $reader->paired_reader_id === (int) $pairedId) {
+                return true;
+            }
+            if ($reader->paired_reader_id !== null) {
+                $previous = $readers->get($reader->paired_reader_id);
+                if (! $previous || (int) $previous->paired_reader_id !== $id) {
+                    throw new RuntimeException('La pareja de lectores registrada es inconsistente.');
+                }
+                $previous->update(['paired_reader_id' => null]);
+                $reader->update(['paired_reader_id' => null]);
+            }
+            if ($partner) {
+                $reader->update(['paired_reader_id' => $partner->id]);
+                $partner->update(['paired_reader_id' => $reader->id]);
+            }
+
+            return true;
+        });
+        if (! $updated) {
+            $this->addError('readerPair', 'Seleccione un lector disponible del mismo equipo.');
+
+            return;
+        }
+        $this->notify('Pareja de lectores actualizada.');
+    }
+
     public function addHikcentralDevice(int $id): void
     {
         Gate::authorize('devices.manage');
