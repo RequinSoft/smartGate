@@ -6,7 +6,8 @@
                 <tr wire:key="recent-event-{{ $movement->id }}">
                     <td>{{ \App\Support\Settings::local($movement->occurred_at, 'Y-m-d') }}<br><strong>{{ \App\Support\Settings::local($movement->occurred_at, 'H:i:s') }}</strong></td>
                     @if($showVehicles)
-                        <td><strong>{{ $movement->vehicle->plate }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small>@if($movement->person)<br><small>{{ $movement->person->name }}</small>@endif</td>
+                        @php($responsibles = $movement->vehicle->assignments->pluck('person.name')->filter(fn ($name) => $name !== null)->uniqueStrict()->implode(', '))
+                        <td><strong>{{ $movement->vehicle->plate }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small>@if($responsibles !== '')<br><small>{{ $responsibles }}</small>@endif</td>
                     @else
                         <td><strong>{{ $movement->person->name }}</strong><br><small>{{ $movement->person->employee_number }}{{ $movement->person->department ? ' · '.$movement->person->department : '' }}</small>@if($movement->vehicle)<br><small>{{ $movement->vehicle->plate }}</small>@endif</td>
                     @endif

@@ -337,6 +337,52 @@ class RfidTest extends TestCase
         }
     }
 
+    public function test_vehicle_events_show_current_related_people_and_leave_the_line_blank_when_none_exist(): void
+    {
+        $vehicle = Vehicle::create(['plate' => 'ABC-123', 'description' => 'Camioneta', 'ownership' => 'personal']);
+        $service = app(RfidService::class);
+        $service->assignHikCentralVehicleTag('0100', $vehicle, $this->actor);
+        $movement = app(RecordMovement::class)->record($this->device, [
+            'serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '0100',
+        ]);
+        $this->assertNull($movement->person_id);
+        $first = $service->assign('0200', $this->person->id, $vehicle->id, [], $this->actor);
+        $duplicate = $service->assign('0300', $this->person->id, $vehicle->id, [], $this->actor);
+        $secondPerson = Person::create(['employee_number' => '002', 'name' => 'Persona Dos']);
+        $second = $service->assign('0400', $secondPerson->id, $vehicle->id, [], $this->actor);
+
+        $component = Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSeeInOrder(['ABC-123', 'Camioneta', 'Persona Uno, Persona Dos', '0100'])
+            ->assertSeeHtml('<br><small>Persona Uno, Persona Dos</small>');
+        foreach ([$first, $duplicate, $second] as $assignment) {
+            $service->revoke($assignment->id);
+        }
+        $component->call('$refresh')->assertDontSee('Persona Uno')->assertDontSee('Persona Dos')
+            ->assertSeeInOrder(['ABC-123', 'Camioneta', '0100']);
+    }
+
+    public function test_vehicle_event_related_people_respect_company_access(): void
+    {
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $this->device->update(['company_id' => $alpha->id]);
+        $alphaPerson = Person::create(['employee_number' => 'A', 'name' => 'Responsable Alfa', 'company_id' => $alpha->id]);
+        $betaPerson = Person::create(['employee_number' => 'B', 'name' => 'Responsable Beta', 'company_id' => $beta->id]);
+        $vehicle = Vehicle::create(['plate' => 'SHARED-1', 'description' => 'Compartido', 'ownership' => 'personal']);
+        $service = app(RfidService::class);
+        $service->assign('100', $alphaPerson->id, $vehicle->id, [], $this->actor);
+        $service->assign('200', $betaPerson->id, $vehicle->id, [], $this->actor);
+        app(RecordMovement::class)->record($this->device, [
+            'serialNo' => 1, 'time' => now()->addSecond()->toIso8601String(), 'major' => 5, 'minor' => 1, 'cardNo' => '100',
+        ]);
+
+        $operator = User::factory()->create()->assignRole('Operador');
+        Livewire::actingAs($operator)->test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSeeInOrder(['SHARED-1', 'Compartido', 'Responsable Alfa', '100'])
+            ->assertDontSee('Responsable Beta');
+    }
+
     public function test_vehicle_readings_within_five_minutes_are_one_passage(): void
     {
         $tag = '00042';

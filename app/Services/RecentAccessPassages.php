@@ -44,7 +44,15 @@ class RecentAccessPassages
         $passages = array_slice($passages, -20);
         usort($passages, fn (array $a, array $b) => [$b['start'], $b['first']->id] <=> [$a['start'], $a['first']->id]);
 
-        return array_map(fn (array $burst) => $this->passage($burst), $passages);
+        $result = array_map(fn (array $burst) => $this->passage($burst), $passages);
+        $companyIds = auth()->check() ? app(CompanyAccess::class)->companyIds(auth()->user()) : null;
+        (new Collection(array_column($result, 'movement')))->loadMissing([
+            'vehicle.assignments' => fn ($query) => $query->whereNull('revoked_at')->whereNotNull('person_id')
+                ->whereHas('person', fn ($people) => $people->when($companyIds !== null, fn ($q) => $q->whereIn('people.company_id', $companyIds)))
+                ->with('person')->orderBy('id'),
+        ]);
+
+        return $result;
     }
 
     /**
