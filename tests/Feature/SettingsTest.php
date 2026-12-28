@@ -166,7 +166,7 @@ class SettingsTest extends TestCase
         Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('saveHikcentral')->assertForbidden();
 
-        $importer = User::factory()->create()->givePermissionTo(['integrations.manage', 'settings.manage']);
+        $importer = User::factory()->create()->givePermissionTo(['integrations.configure', 'settings.integration', 'movements.view']);
         $this->actingAs($importer)->get('/integrations')->assertForbidden();
         Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('saveHikcentral')->assertForbidden();

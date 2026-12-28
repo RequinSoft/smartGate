@@ -8,13 +8,13 @@ use App\Http\Controllers\VehiclePhotoController;
 use App\Livewire\Workspace;
 use Illuminate\Support\Facades\Route;
 
-Route::redirect('/', '/vehicle-events');
-Route::redirect('/dashboard', '/vehicle-events');
 Route::middleware('guest')->group(function () {
     Route::view('/login', 'auth.login')->name('login');
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 });
 Route::middleware('auth')->group(function () {
+    Route::get('/', fn () => redirect()->route(Workspace::homeSectionFor(auth()->user()) ?? 'vehicle-events'));
+    Route::get('/dashboard', fn () => redirect()->route(Workspace::homeSectionFor(auth()->user()) ?? 'vehicle-events'));
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::view('/password/change', 'auth.change-password')->name('password.change');
     Route::post('/password/change', [AuthController::class, 'changePassword'])->middleware('throttle:10,1')->name('password.update');

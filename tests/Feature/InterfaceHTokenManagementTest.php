@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class InterfaceHTokenManagementTest extends TestCase
@@ -86,13 +87,25 @@ class InterfaceHTokenManagementTest extends TestCase
             ->call('generateInterfaceHToken')
             ->assertForbidden();
 
-        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
+        $importer = User::factory()->create()->givePermissionTo(['interfaceh.generate', 'movements.view']);
         $this->actingAs($importer)->get('/interfaceh')->assertForbidden();
         Livewire::actingAs($importer)
             ->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('generateInterfaceHToken')
             ->assertForbidden();
         $this->assertDatabaseCount('interfaceh_api_tokens', 0);
+    }
+
+    public function test_rotating_an_active_token_requires_revoke_permission(): void
+    {
+        $role = Role::findByName('Administrador');
+        $role->syncPermissions(['interfaceh.generate']);
+        $admin = User::factory()->create()->assignRole($role);
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'interfaceh'])
+            ->call('generateInterfaceHToken')->assertHasNoErrors();
+        $hash = DB::table('interfaceh_api_tokens')->value('token_hash');
+        $component->assertDontSee('Rotar token')->call('generateInterfaceHToken')->assertForbidden();
+        $this->assertSame($hash, DB::table('interfaceh_api_tokens')->value('token_hash'));
     }
 
     public function test_interfaceh_opens_the_configuration_block_in_the_menu(): void

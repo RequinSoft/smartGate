@@ -15,6 +15,7 @@ use App\Models\Vehicle;
 use App\Services\ExportHikCentralVehicle;
 use App\Services\RfidService;
 use App\Support\Audit;
+use App\Support\Permissions;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -263,13 +264,13 @@ class AccessTest extends TestCase
 
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'users'])
             ->call('editRole', $operatorRole->id)
-            ->set('rolePermissions', ['people.manage', 'vehicles.manage', 'rfid.manage', 'devices.manage', 'movements.view', 'reports.export', 'audit.view', 'settings.manage'])
+            ->set('rolePermissions', [...Permissions::LEGACY['people.manage'], ...Permissions::LEGACY['vehicles.manage'], ...Permissions::LEGACY['rfid.manage'], ...Permissions::LEGACY['devices.manage'], ...Permissions::LEGACY['settings.manage'], 'movements.view', 'reports.export', 'audit.view'])
             ->set('roleCompanyIds', [(string) $alpha->id])
-            ->call('saveRole')->assertHasNoErrors()->assertSet('showRoleModal', false);
+            ->call('saveRole')->assertHasNoErrors()->assertSet('showRoleEditor', false);
 
         $this->assertDatabaseHas('company_role', ['company_id' => $alpha->id, 'role_id' => $operatorRole->id]);
         $this->assertDatabaseMissing('company_role', ['company_id' => $beta->id, 'role_id' => $operatorRole->id]);
-        $this->assertTrue($operatorRole->fresh()->hasPermissionTo('devices.manage'));
+        $this->assertTrue($operatorRole->fresh()->hasPermissionTo('devices.edit'));
 
         $personAlpha = Person::create(['name' => 'Ana Alfa', 'employee_number' => 'A-1', 'company_id' => $alpha->id]);
         Person::create(['name' => 'Bea Beta', 'employee_number' => 'B-1', 'company_id' => $beta->id]);
@@ -364,7 +365,7 @@ class AccessTest extends TestCase
     {
         $company = Company::create(['name' => 'Empresa Alfa', 'short_name' => 'AL']);
         $role = Role::findByName('Operador', 'web');
-        $role->syncPermissions(['integrations.manage', 'backups.manage', 'settings.manage', 'movements.view']);
+        $role->syncPermissions([...Permissions::LEGACY['integrations.manage'], ...Permissions::LEGACY['backups.manage'], ...Permissions::LEGACY['settings.manage'], 'movements.view']);
         DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
         $operator = User::factory()->create()->assignRole($role);
 

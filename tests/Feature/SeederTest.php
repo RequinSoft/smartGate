@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\Permissions;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -18,10 +19,10 @@ class SeederTest extends TestCase
     {
         $this->seed(DatabaseSeeder::class);
         $this->seed(DatabaseSeeder::class);
-        $this->assertDatabaseCount('permissions', 11);
+        $this->assertDatabaseCount('permissions', count(Permissions::names()));
         $this->assertDatabaseCount('roles', 3);
         $this->assertDatabaseCount('users', 0);
-        $this->assertCount(11, Role::findByName('Administrador')->permissions);
+        $this->assertCount(count(Permissions::names()), Role::findByName('Administrador')->permissions);
         $this->assertCount(3, Role::findByName('Auditor')->permissions);
     }
 
@@ -37,7 +38,7 @@ class SeederTest extends TestCase
         $this->assertTrue($user->visible);
         $this->assertTrue(Hash::check('test-admin-password', $user->password));
         $this->assertTrue($user->hasRole('Administrador'));
-        $this->assertCount(11, $user->getAllPermissions());
+        $this->assertCount(count(Permissions::names()), $user->getAllPermissions());
         $this->assertDatabaseHas('activity_log', ['description' => 'admin.created', 'subject_id' => $user->id]);
     }
 

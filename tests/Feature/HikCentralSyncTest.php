@@ -83,7 +83,7 @@ class HikCentralSyncTest extends TestCase
 
     public function test_sync_preferences_require_settings_permission_and_event_types_for_events(): void
     {
-        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
+        $importer = User::factory()->create()->givePermissionTo(['integrations.configure', 'movements.view']);
         $this->actingAs($importer)->get('/integrations')->assertForbidden();
         Livewire::actingAs($importer)->test(Workspace::class, ['section' => 'vehicle-events'])
             ->call('saveHikcentralSync')->assertForbidden();
@@ -125,7 +125,7 @@ class HikCentralSyncTest extends TestCase
         ])->assertDontSee('Personas procesadas: 12345');
         $this->assertSame(20, substr_count($view->html(), 'wire:key="hikcentral-sync-result-'));
 
-        $importer = User::factory()->create()->givePermissionTo('integrations.manage');
+        $importer = User::factory()->create()->givePermissionTo('integrations.view');
         $this->actingAs($importer)->get('/logs-hikcentral')->assertForbidden();
     }
 
@@ -834,7 +834,7 @@ class HikCentralSyncTest extends TestCase
         $this->vehicleForm($admin)->set('vehicleOwnership', 'company')
             ->set('vehicleCompanyId', (string) $company->id)->set('vehicleRfidId', (string) $tag->id)
             ->call('saveVehicle')->assertHasErrors('vehicleRfidId');
-        $operator = User::factory()->create()->givePermissionTo('vehicles.manage');
+        $operator = User::factory()->create()->givePermissionTo('vehicles.create');
         $this->vehicleForm($operator)->set('vehicleRfidId', (string) $tag->id)
             ->call('saveVehicle')->assertHasErrors('vehicleRfidId')
             ->assertViewHas('vehicleRfidTags', fn ($tags) => $tags->isEmpty());

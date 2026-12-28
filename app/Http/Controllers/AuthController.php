@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Livewire\Workspace;
 use App\Support\Audit;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -36,7 +37,7 @@ class AuthController extends Controller
             return redirect()->route('password.change');
         }
 
-        return redirect()->intended('/vehicle-events');
+        return redirect()->intended(route(Workspace::homeSectionFor($request->user()) ?? 'vehicle-events', absolute: false));
     }
 
     public function changePassword(Request $request): RedirectResponse
@@ -54,7 +55,7 @@ class AuthController extends Controller
         $request->session()->regenerate();
         Audit::record('auth.password_changed', $request->user());
 
-        return redirect()->intended('/vehicle-events');
+        return redirect()->intended(route(Workspace::homeSectionFor($request->user()) ?? 'vehicle-events', absolute: false));
     }
 
     public function logout(Request $request): RedirectResponse

@@ -67,20 +67,20 @@ class Workspace extends Component
         'summary' => ['Resumen', 'movements.view'],
         'people-events' => ['Eventos de personas', 'movements.view'],
         'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
-        'people' => ['Personal', 'people.manage'],
-        'vehicles' => ['Vehículos', 'vehicles.manage'],
-        'inactive-summary' => ['Resumen de inactivos', ['people.manage', 'vehicles.manage', 'rfid.manage', 'integrations.manage']],
-        'inactive-people' => ['Personal inactivo', 'people.manage'],
-        'inactive-vehicles' => ['Vehículos inactivos', 'vehicles.manage'],
-        'inactive-rfid' => ['RFID inactivos', 'rfid.manage'],
-        'inactive-groups' => ['Grupos inactivos', 'integrations.manage'],
-        'rfid-tags' => ['RFID', 'rfid.manage'],
-        'rfid' => ['Asignaciones RFID', 'rfid.manage'],
-        'companies' => ['Empresas', 'settings.manage'],
-        'devices' => ['Dispositivos', 'devices.manage'],
-        'groups' => ['Grupos', 'integrations.manage'],
-        'integrations' => ['HikCentral', 'integrations.manage'],
-        'interfaceh' => ['API interfazH', 'integrations.manage'],
+        'people' => ['Personal', 'people.view'],
+        'vehicles' => ['Vehículos', 'vehicles.view'],
+        'inactive-summary' => ['Resumen de inactivos', ['people.view', 'vehicles.view', 'rfid.view', 'groups.view']],
+        'inactive-people' => ['Personal inactivo', 'people.view'],
+        'inactive-vehicles' => ['Vehículos inactivos', 'vehicles.view'],
+        'inactive-rfid' => ['RFID inactivos', 'rfid.view'],
+        'inactive-groups' => ['Grupos inactivos', 'groups.view'],
+        'rfid-tags' => ['RFID', 'rfid.view'],
+        'rfid' => ['Asignaciones RFID', 'rfid.view'],
+        'companies' => ['Empresas', 'companies.view'],
+        'devices' => ['Dispositivos', 'devices.view'],
+        'groups' => ['Grupos', 'groups.view'],
+        'integrations' => ['HikCentral', 'integrations.view'],
+        'interfaceh' => ['API interfazH', 'interfaceh.view'],
         'movements' => ['Movimientos y reportes', 'movements.view'],
         'audit' => ['Todas las operaciones', 'audit.view'],
         'audit-logins' => ['Inicios de sesión', 'audit.view'],
@@ -93,11 +93,11 @@ class Workspace extends Component
         'audit-rfid' => ['Asignaciones RFID', 'audit.view'],
         'audit-users' => ['Usuarios', 'audit.view'],
         'audit-roles' => ['Roles', 'audit.view'],
-        'logs-hikcentral' => ['Logs de sync de HikCentral', 'integrations.manage'],
-        'users' => ['Usuarios y roles', 'users.manage'],
-        'backups' => ['Respaldos', 'backups.manage'],
-        'smtp' => ['Correo SMTP', 'settings.manage'],
-        'timezone' => ['Zona horaria', 'settings.manage'],
+        'logs-hikcentral' => ['Logs de sync de HikCentral', 'integrations.view'],
+        'users' => ['Usuarios y roles', ['users.view', 'roles.view']],
+        'backups' => ['Respaldos', 'backups.view'],
+        'smtp' => ['Correo SMTP', 'smtp.view'],
+        'timezone' => ['Zona horaria', 'timezone.view'],
     ];
 
     public const MENU_GROUPS = [
@@ -236,7 +236,7 @@ class Workspace extends Component
 
     public array $roleCompanyIds = [];
 
-    public bool $showRoleModal = false;
+    public bool $showRoleEditor = false;
 
     public string $search = '';
 
@@ -342,8 +342,8 @@ class Workspace extends Component
 
     public function saveHikcentral(): void
     {
-        Gate::authorize('integrations.manage');
-        Gate::authorize('settings.manage');
+        Gate::authorize('integrations.configure');
+        Gate::authorize('settings.integration');
         self::authorizeAdministrator();
         $current = Settings::hikcentral();
         $this->hikcentralUrl = rtrim(trim($this->hikcentralUrl), '/');
@@ -394,8 +394,8 @@ class Workspace extends Component
 
     public function fetchHikcentralPin(): void
     {
-        Gate::authorize('integrations.manage');
-        Gate::authorize('settings.manage');
+        Gate::authorize('integrations.configure');
+        Gate::authorize('settings.integration');
         self::authorizeAdministrator();
         $this->resetErrorBag('hikcentralTlsPin');
         try {
@@ -423,7 +423,7 @@ class Workspace extends Component
 
     public function saveSmtp(): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize('smtp.edit');
         self::authorizeAdministrator();
         $this->validate([
             'smtpHost' => ['required', 'string', 'max:255', 'regex:/^[A-Za-z0-9.-]+$/'],
@@ -462,7 +462,7 @@ class Workspace extends Component
 
     public function sendTestMail(): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize('smtp.test');
         self::authorizeAdministrator();
         $this->validate(['smtpTestTo' => 'required|email|max:255']);
         if (! Settings::get('smtp_host')) {
@@ -486,7 +486,7 @@ class Workspace extends Component
 
     public function saveTimezone(): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize('timezone.edit');
         self::authorizeAdministrator();
         $this->validate(['timezone' => ['required', 'string', Rule::in(timezone_identifiers_list())]]);
         $previous = Settings::timezone();
@@ -519,7 +519,7 @@ class Workspace extends Component
 
     public function createCompany(): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize('companies.create');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
         $this->resetForm();
         $this->showCompanyModal = true;
@@ -527,7 +527,7 @@ class Workspace extends Component
 
     public function editCompany(int $id): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize('companies.edit');
         $company = app(CompanyAccess::class)->constrain(Company::query(), 'companies.id', auth()->user())->findOrFail($id);
         $this->resetForm();
         $this->editingId = $company->id;
@@ -545,7 +545,7 @@ class Workspace extends Component
 
     public function saveCompany(): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize($this->editingId === null ? 'companies.create' : 'companies.edit');
         if ($this->editingId === null) {
             abort_unless(auth()->user()->hasRole('Administrador'), 403);
         }
@@ -582,7 +582,7 @@ class Workspace extends Component
 
     public function deleteCompany(int $id): void
     {
-        Gate::authorize('settings.manage');
+        Gate::authorize('companies.delete');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
         DB::transaction(fn () => app(CompanyAccess::class)
             ->constrain(Company::lockForUpdate(), 'companies.id', auth()->user())->findOrFail($id)->delete());
@@ -592,7 +592,7 @@ class Workspace extends Component
 
     public function createPerson(): void
     {
-        Gate::authorize('people.manage');
+        Gate::authorize('people.create');
         $this->resetForm();
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $this->personCompanyId = $companyIds !== null && count($companyIds) === 1 ? (string) $companyIds[0] : '';
@@ -601,7 +601,7 @@ class Workspace extends Component
 
     public function editPerson(int $id): void
     {
-        Gate::authorize('people.manage');
+        Gate::authorize('people.edit');
         $this->resetForm();
         $person = app(CompanyAccess::class)->constrain(Person::query(), 'people.company_id', auth()->user())->findOrFail($id);
         $this->editingId = $id;
@@ -621,7 +621,7 @@ class Workspace extends Component
 
     public function savePerson(): void
     {
-        Gate::authorize('people.manage');
+        Gate::authorize($this->editingId === null ? 'people.create' : 'people.edit');
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $companyRules = ['nullable', 'integer', 'exists:companies,id'];
         if ($companyIds !== null) {
@@ -638,6 +638,9 @@ class Workspace extends Component
             $person = $this->editingId
                 ? app(CompanyAccess::class)->constrain(Person::lockForUpdate(), 'people.company_id', auth()->user())->findOrFail($this->editingId)
                 : new Person;
+            if (($person->exists ? $person->active : true) !== $this->active) {
+                Gate::authorize($this->active ? 'people.reactivate' : 'people.deactivate');
+            }
             if ($person->exists && ($person->employee_number !== $this->number || ! $this->active)
                 && $person->assignments()->whereNull('revoked_at')->exists()) {
                 $this->addError('number', 'Revoque primero los RFID activos y espere su confirmación en los equipos.');
@@ -664,9 +667,31 @@ class Workspace extends Component
         });
     }
 
+    public function setPersonActive(int $id, bool $active): void
+    {
+        Gate::authorize($active ? 'people.reactivate' : 'people.deactivate');
+        $updated = DB::transaction(function () use ($id, $active): bool {
+            $person = app(CompanyAccess::class)->constrain(Person::lockForUpdate(), 'people.company_id', auth()->user())->findOrFail($id);
+            if (! $active && ($person->assignments()->whereNull('revoked_at')->exists()
+                || Provisioning::whereHas('assignment', fn ($q) => $q->where('person_id', $person->id))
+                    ->where('operation', 'delete')->where('status', '!=', 'applied')->exists())) {
+                $this->addError('person', 'Revoque primero los RFID activos y espere su confirmación en los equipos.');
+
+                return false;
+            }
+            $person->update(['active' => $active]);
+
+            return true;
+        });
+        if ($updated) {
+            $this->resetPage();
+            $this->notify($active ? 'Persona reactivada.' : 'Persona desactivada.');
+        }
+    }
+
     public function editVehicle(int $id): void
     {
-        Gate::authorize('vehicles.manage');
+        Gate::authorize('vehicles.edit');
         $this->resetForm();
         $vehicle = app(CompanyAccess::class)->constrainVehicles(Vehicle::query(), auth()->user())->findOrFail($id);
         $this->editingId = $id;
@@ -685,7 +710,7 @@ class Workspace extends Component
 
     public function createVehicle(): void
     {
-        Gate::authorize('vehicles.manage');
+        Gate::authorize('vehicles.create');
         $this->resetForm();
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $this->vehicleCompanyId = $companyIds !== null && count($companyIds) === 1 ? (string) $companyIds[0] : '';
@@ -710,7 +735,7 @@ class Workspace extends Component
 
     public function deleteVehicle(int $id): void
     {
-        Gate::authorize('vehicles.manage');
+        Gate::authorize('vehicles.delete');
         $this->resetErrorBag('vehicle');
         $deleted = DB::transaction(function () use ($id): bool {
             $access = app(CompanyAccess::class);
@@ -745,9 +770,20 @@ class Workspace extends Component
         $this->notify('Vehículo eliminado de SmartGate; las revocaciones en equipos se procesan en cola.');
     }
 
+    public function setVehicleActive(int $id, bool $active): void
+    {
+        Gate::authorize($active ? 'vehicles.reactivate' : 'vehicles.deactivate');
+        DB::transaction(function () use ($id, $active): void {
+            $vehicle = app(CompanyAccess::class)->constrainVehicles(Vehicle::lockForUpdate(), auth()->user())->findOrFail($id);
+            $vehicle->update(['active' => $active]);
+        });
+        $this->resetPage();
+        $this->notify($active ? 'Vehículo reactivado.' : 'Vehículo desactivado.');
+    }
+
     public function saveVehicle(): void
     {
-        Gate::authorize('vehicles.manage');
+        Gate::authorize($this->editingId === null ? 'vehicles.create' : 'vehicles.edit');
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $this->plate = mb_strtoupper(trim($this->plate));
         $this->validate([
@@ -779,6 +815,12 @@ class Workspace extends Component
         }
         try {
             DB::transaction(function () use ($vehicle, $newPhotoPath) {
+                if ($vehicle->exists) {
+                    $vehicle = app(CompanyAccess::class)->constrainVehicles(Vehicle::lockForUpdate(), auth()->user())->findOrFail($vehicle->id);
+                }
+                if (($vehicle->exists ? $vehicle->active : true) !== $this->active) {
+                    Gate::authorize($this->active ? 'vehicles.reactivate' : 'vehicles.deactivate');
+                }
                 $vehicle->fill([
                     'plate' => $this->plate,
                     'brand' => $this->vehicleBrand,
@@ -828,7 +870,7 @@ class Workspace extends Component
 
     public function createRfid(): void
     {
-        Gate::authorize('rfid.manage');
+        Gate::authorize('rfid.create');
         $this->resetForm();
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $this->rfidCompanyId = $companyIds !== null && count($companyIds) === 1 ? (string) $companyIds[0] : '';
@@ -843,7 +885,7 @@ class Workspace extends Component
 
     public function saveRfid(): void
     {
-        Gate::authorize('rfid.manage');
+        Gate::authorize('rfid.create');
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $companyRules = ['nullable', 'integer', 'exists:companies,id'];
         if ($companyIds !== null) {
@@ -863,7 +905,7 @@ class Workspace extends Component
 
     public function createAssignment(): void
     {
-        Gate::authorize('rfid.manage');
+        Gate::authorize('rfid.assign');
         $this->resetForm();
         $this->showAssignmentModal = true;
     }
@@ -876,7 +918,7 @@ class Workspace extends Component
 
     public function assign(RfidService $service): void
     {
-        Gate::authorize('rfid.manage');
+        Gate::authorize('rfid.assign');
         $this->validate([
             'number' => ['required', 'regex:/^[0-9]{1,32}$/', Rule::exists('rfid_tags', 'number')],
             'personId' => 'nullable|integer|exists:people,id',
@@ -915,7 +957,7 @@ class Workspace extends Component
 
     public function revoke(int $id, RfidService $service): void
     {
-        Gate::authorize('rfid.manage');
+        Gate::authorize('rfid.revoke');
         abort_unless(app(CompanyAccess::class)->constrainAssignments(RfidAssignment::query(), auth()->user())->whereKey($id)->exists(), 404);
         $service->revoke($id);
         $this->notify('Revocación local registrada. Las bajas remotas quedan en cola.');
@@ -923,7 +965,7 @@ class Workspace extends Component
 
     public function editDevice(int $id): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize('devices.edit');
         $this->resetForm();
         $device = app(CompanyAccess::class)->constrain(Device::query(), 'devices.company_id', auth()->user())->findOrFail($id);
         $this->editingId = $id;
@@ -940,7 +982,7 @@ class Workspace extends Component
 
     public function setReaderDirection(int $id, string $direction): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize('devices.edit');
         if (! array_key_exists($direction, DeviceReader::DIRECTIONS)) {
             $this->addError('readerDirection', 'Seleccione un sentido válido.');
 
@@ -958,7 +1000,7 @@ class Workspace extends Component
 
     public function setReaderPair(int $id, string $pairedId): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize('devices.edit');
         $this->resetErrorBag('readerPair');
         if ($pairedId !== '' && (! ctype_digit($pairedId) || (int) $pairedId < 1 || (int) $pairedId === $id)) {
             $this->addError('readerPair', 'Seleccione otro lector del mismo equipo.');
@@ -1005,7 +1047,7 @@ class Workspace extends Component
 
     public function addHikcentralDevice(int $id): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize('devices.create');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
         $companyId = $this->companyForNewDevice($this->pendingCompany[$id] ?? null);
         if ($companyId === false) {
@@ -1043,7 +1085,9 @@ class Workspace extends Component
             return;
         }
         unset($this->pendingCompany[$id]);
-        $this->editDevice($device->id);
+        if (Gate::allows('devices.edit')) {
+            $this->editDevice($device->id);
+        }
         $this->notify('Dispositivo agregado. Complete la URL ISAPI, credenciales y ubicación antes de habilitar lectura o escritura.');
     }
 
@@ -1082,7 +1126,7 @@ class Workspace extends Component
      */
     public function deleteDevice(int $id): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize('devices.delete');
         $deleted = DB::transaction(function () use ($id): bool {
             $device = app(CompanyAccess::class)->constrain(Device::lockForUpdate(), 'devices.company_id', auth()->user())->findOrFail($id);
             if (Movement::where('device_id', $device->id)->exists() || Provisioning::where('device_id', $device->id)->exists()) {
@@ -1107,10 +1151,15 @@ class Workspace extends Component
 
     public function saveDevice(): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize($this->editingId === null ? 'devices.create' : 'devices.edit');
         $access = app(CompanyAccess::class);
         $companyIds = $access->companyIds(auth()->user());
         $device = $this->editingId ? $access->constrain(Device::query(), 'devices.company_id', auth()->user())->findOrFail($this->editingId) : null;
+        foreach (['readEnabled' => 'read_enabled', 'writeEnabled' => 'write_enabled'] as $property => $field) {
+            if (($device?->$field ?? false) !== $this->$property) {
+                Gate::authorize($this->$property ? 'devices.reactivate' : 'devices.deactivate');
+            }
+        }
         $companyRules = [
             Rule::requiredIf(fn () => ($companyIds === null ? Company::query()->limit(2)->count() : count($companyIds)) >= 2),
             'nullable',
@@ -1158,8 +1207,13 @@ class Workspace extends Component
         }
         DB::transaction(function () {
             $device = $this->editingId
-                ? app(CompanyAccess::class)->constrain(Device::query(), 'devices.company_id', auth()->user())->findOrFail($this->editingId)
+                ? app(CompanyAccess::class)->constrain(Device::lockForUpdate(), 'devices.company_id', auth()->user())->findOrFail($this->editingId)
                 : new Device;
+            foreach (['readEnabled' => 'read_enabled', 'writeEnabled' => 'write_enabled'] as $property => $field) {
+                if (($device->$field ?? false) !== $this->$property) {
+                    Gate::authorize($this->$property ? 'devices.reactivate' : 'devices.deactivate');
+                }
+            }
             if ($device->exists && $device->base_url !== null && $device->base_url !== $this->baseUrl) {
                 $this->addError('baseUrl', 'La dirección identifica al equipo y no se puede cambiar. Registre otro dispositivo.');
 
@@ -1184,9 +1238,29 @@ class Workspace extends Component
         });
     }
 
+    public function setDeviceEnabled(int $id, string $field, bool $enabled): void
+    {
+        Gate::authorize($enabled ? 'devices.reactivate' : 'devices.deactivate');
+        abort_unless(in_array($field, ['read_enabled', 'write_enabled'], true), 422);
+        $updated = DB::transaction(function () use ($id, $field, $enabled): bool {
+            $device = app(CompanyAccess::class)->constrain(Device::lockForUpdate(), 'devices.company_id', auth()->user())->findOrFail($id);
+            if ($enabled && (! $device->base_url || ! $device->username || ! $device->password || ! $device->location)) {
+                $this->addError('device', 'Complete la conexión ISAPI y la ubicación antes de habilitar el dispositivo.');
+
+                return false;
+            }
+            $device->update([$field => $enabled]);
+
+            return true;
+        });
+        if ($updated) {
+            $this->notify('Estado del dispositivo actualizado.');
+        }
+    }
+
     public function poll(int $id): void
     {
-        Gate::authorize('devices.manage');
+        Gate::authorize('devices.poll');
         $device = app(CompanyAccess::class)->constrain(Device::query(), 'devices.company_id', auth()->user())->findOrFail($id);
         if (! $device->read_enabled) {
             $this->addError('device', 'Habilite la lectura después de validar ISAPI.');
@@ -1200,7 +1274,7 @@ class Workspace extends Component
 
     public function retryProvisioning(int $id): void
     {
-        Gate::authorize('rfid.manage');
+        Gate::authorize('rfid.retry');
         $item = Provisioning::with('device')->whereHas('assignment', fn ($query) => app(CompanyAccess::class)
             ->constrainAssignments($query, auth()->user()))
             ->whereHas('device', fn ($query) => app(CompanyAccess::class)
@@ -1214,8 +1288,8 @@ class Workspace extends Component
 
     public function saveHikcentralSync(): void
     {
-        Gate::authorize('integrations.manage');
-        Gate::authorize('settings.manage');
+        Gate::authorize('integrations.configure');
+        Gate::authorize('settings.integration');
         self::authorizeAdministrator();
         $rules = [];
         $labels = [];
@@ -1256,8 +1330,8 @@ class Workspace extends Component
 
     public function saveHikcentralInactiveGroup(ApplyGroupStatus $status): void
     {
-        Gate::authorize('integrations.manage');
-        Gate::authorize('settings.manage');
+        Gate::authorize('integrations.configure');
+        Gate::authorize('settings.integration');
         self::authorizeAdministrator();
         $this->validate([
             'hikcentralInactiveGroup' => ['nullable', 'string', Rule::exists('groups', 'hikcentral_index_code'), Rule::notIn([$this->hikcentralVehicleGroup])],
@@ -1283,8 +1357,8 @@ class Workspace extends Component
 
     public function saveHikcentralVehicleGroup(ApplyGroupStatus $status): void
     {
-        Gate::authorize('integrations.manage');
-        Gate::authorize('settings.manage');
+        Gate::authorize('integrations.configure');
+        Gate::authorize('settings.integration');
         self::authorizeAdministrator();
         $this->validate([
             'hikcentralVehicleGroup' => ['nullable', 'string', Rule::exists('groups', 'hikcentral_index_code'), Rule::notIn([$this->hikcentralInactiveGroup])],
@@ -1310,7 +1384,7 @@ class Workspace extends Component
 
     public function syncHikcentralNow(): void
     {
-        Gate::authorize('integrations.manage');
+        Gate::authorize('integrations.sync');
         self::authorizeAdministrator();
         if (! HikCentralSync::enabled()->exists()) {
             $this->addError('hikcentralSync', 'Habilite al menos un recurso antes de sincronizar.');
@@ -1331,12 +1405,16 @@ class Workspace extends Component
 
     public function generateInterfaceHToken(): void
     {
-        Gate::authorize('integrations.manage');
+        Gate::authorize('interfaceh.generate');
         self::authorizeAdministrator();
         $token = bin2hex(random_bytes(32));
         $now = now();
 
         DB::transaction(function () use ($token, $now): void {
+            $current = DB::table('interfaceh_api_tokens')->where('id', 1)->lockForUpdate()->first();
+            if ($current?->active) {
+                Gate::authorize('interfaceh.revoke');
+            }
             DB::table('interfaceh_api_tokens')->upsert([[
                 'id' => 1,
                 'token_hash' => hash('sha256', $token),
@@ -1354,7 +1432,7 @@ class Workspace extends Component
 
     public function revokeInterfaceHToken(): void
     {
-        Gate::authorize('integrations.manage');
+        Gate::authorize('interfaceh.revoke');
         self::authorizeAdministrator();
         $this->generatedInterfaceHToken = '';
         $revoked = DB::transaction(function (): int {
@@ -1378,7 +1456,7 @@ class Workspace extends Component
 
     public function backup(): void
     {
-        Gate::authorize('backups.manage');
+        Gate::authorize('backups.create');
         self::authorizeAdministrator();
         Audit::record('backup.requested');
         RunBackup::dispatch();
@@ -1387,7 +1465,7 @@ class Workspace extends Component
 
     public function editUser(int $id): void
     {
-        Gate::authorize('users.manage');
+        Gate::authorize('users.edit');
         $this->resetForm();
         $user = $this->usersVisibleTo(auth()->user())->findOrFail($id);
         abort_unless(! $user->isHiddenFromInterface(), 403);
@@ -1399,7 +1477,7 @@ class Workspace extends Component
 
     public function saveUser(): void
     {
-        Gate::authorize('users.manage');
+        Gate::authorize($this->editingId === null ? 'users.create' : 'users.edit');
         $this->validate([
             'name' => 'required|string|max:255',
             'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($this->editingId)],
@@ -1479,7 +1557,7 @@ class Workspace extends Component
 
     public function editRole(int $id): void
     {
-        Gate::authorize('users.manage');
+        Gate::authorize('roles.edit');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
         $role = Role::with('permissions')->findOrFail($id);
         abort_if($role->name === 'Administrador', 403);
@@ -1487,12 +1565,12 @@ class Workspace extends Component
         $this->editingRoleId = $role->id;
         $this->rolePermissions = $role->permissions->pluck('name')->all();
         $this->roleCompanyIds = DB::table('company_role')->where('role_id', $role->id)->pluck('company_id')->map(fn ($id) => (string) $id)->all();
-        $this->showRoleModal = true;
+        $this->showRoleEditor = true;
     }
 
     public function saveRole(): void
     {
-        Gate::authorize('users.manage');
+        Gate::authorize('roles.edit');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
         $this->validate([
             'editingRoleId' => ['required', 'integer', Rule::exists('roles', 'id')->where('guard_name', 'web')],
@@ -1530,7 +1608,7 @@ class Workspace extends Component
 
     public function closeRoleEditor(): void
     {
-        $this->showRoleModal = false;
+        $this->showRoleEditor = false;
         $this->editingRoleId = null;
         $this->rolePermissions = [];
         $this->roleCompanyIds = [];
@@ -1640,10 +1718,10 @@ class Workspace extends Component
             'hikcentralGroups' => $this->section === 'integrations'
                 ? Group::whereNotNull('hikcentral_index_code')->whereNull('removed_at')->orderBy('name')->get(['id', 'name', 'hikcentral_index_code'])
                 : collect(),
-            'hikcentralDevices' => $this->section === 'devices' && Gate::allows('devices.manage') && $user->hasRole('Administrador')
+            'hikcentralDevices' => $this->section === 'devices' && Gate::allows('devices.create') && $user->hasRole('Administrador')
                 ? HikCentralDevice::whereNull('device_id')->whereNull('removed_at')->orderBy('name')->get()
                 : collect(),
-            'deviceReaders' => $this->section === 'devices' && Gate::allows('devices.manage')
+            'deviceReaders' => $this->section === 'devices' && Gate::allows('devices.view')
                 ? DeviceReader::with('device')->whereHas('device', fn ($query) => $access->constrain($query, 'devices.company_id', $user))
                     ->join('devices', 'devices.id', '=', 'device_readers.device_id')
                     ->orderBy('devices.name')->orderBy('device_readers.door_name')->orderBy('device_readers.external_id')->select('device_readers.*')->get()
@@ -1751,15 +1829,15 @@ class Workspace extends Component
         $summary = [];
         $user = auth()->user();
         $access = app(CompanyAccess::class);
-        if (Gate::allows('people.manage')) {
+        if (Gate::allows('people.view')) {
             $people = $access->constrain(Person::query(), 'people.company_id', $user);
             $summary['people'] = ['total' => (clone $people)->where('active', false)->count(), 'of' => (clone $people)->count()];
         }
-        if (Gate::allows('vehicles.manage')) {
+        if (Gate::allows('vehicles.view')) {
             $vehicles = $access->constrainVehicles(Vehicle::query(), $user);
             $summary['vehicles'] = ['total' => (clone $vehicles)->where('active', false)->count(), 'of' => (clone $vehicles)->count()];
         }
-        if (Gate::allows('rfid.manage')) {
+        if (Gate::allows('rfid.view')) {
             // A tag is inactive when no current assignment holds it.
             $tags = $access->constrainRfidTags(RfidTag::query(), $user);
             $inactive = (clone $tags)->whereDoesntHave('activeAssignment');
@@ -1771,7 +1849,7 @@ class Workspace extends Component
                 'unassigned' => (clone $inactive)->whereNull('removed_at')->doesntHave('assignments')->count(),
             ];
         }
-        if (Gate::allows('integrations.manage')) {
+        if (Gate::allows('groups.view')) {
             $groups = $access->constrainGroups(Group::query(), $user);
             $summary['groups'] = ['total' => (clone $groups)->whereNotNull('removed_at')->count(), 'of' => (clone $groups)->count()];
         }
@@ -1788,5 +1866,21 @@ class Workspace extends Component
             ),
             self::MENU_GROUPS,
         ));
+    }
+
+    public static function homeSectionFor(User $user): ?string
+    {
+        if (self::canAccessSection($user, 'vehicle-events')) {
+            return 'vehicle-events';
+        }
+        foreach (self::MENU_GROUPS as $sections) {
+            foreach ($sections as $section) {
+                if (self::canAccessSection($user, $section)) {
+                    return $section;
+                }
+            }
+        }
+
+        return null;
     }
 }

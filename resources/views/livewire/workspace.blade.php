@@ -39,11 +39,11 @@
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar por nombre o número" wire:model.live.debounce.400ms="search" />
-                @if($section === 'people')<button type="button" wire:click="createPerson">+ Añadir persona</button>@endif
+                @if($section === 'people' && auth()->user()->can('people.create'))<button type="button" wire:click="createPerson">+ Añadir persona</button>@endif
             </div>
             <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Empleado</th><th>Nombre</th><th>Empresa</th><th>Grupo</th><th>Departamento</th><th>HikCentral ID</th><th>Estado</th><th></th></tr></thead><tbody>
                 @forelse($rows as $row)
-                    <tr wire:key="person-{{ $row->id }}"><td>@if($row->hikcentral_photo_path)<a href="{{ route('people.photo', $row) }}" target="_blank" rel="noopener" title="Ampliar foto"><img class="person-photo" src="{{ route('people.photo', $row) }}" alt="Foto de {{ $row->name }}" loading="lazy" decoding="async"></a>@else<span class="person-photo person-photo-empty" aria-label="Sin foto">{{ mb_strtoupper(mb_substr($row->name, 0, 1)) }}</span>@endif</td><td>{{ $row->employee_number }}</td><td>{{ $row->name }}</td><td>{{ $row->company?->short_name ?? '—' }}</td><td>{{ $row->group?->name ?? '—' }}</td><td>{{ $row->department }}</td><td>{{ $row->hikcentral_id ?? 'Local' }}</td><td><span class="badge">{{ $row->active ? 'Activo' : 'Inactivo' }}</span></td><td><button class="secondary" wire:click="editPerson({{ $row->id }})">Editar</button></td></tr>
+                    <tr wire:key="person-{{ $row->id }}"><td>@if($row->hikcentral_photo_path)<a href="{{ route('people.photo', $row) }}" target="_blank" rel="noopener" title="Ampliar foto"><img class="person-photo" src="{{ route('people.photo', $row) }}" alt="Foto de {{ $row->name }}" loading="lazy" decoding="async"></a>@else<span class="person-photo person-photo-empty" aria-label="Sin foto">{{ mb_strtoupper(mb_substr($row->name, 0, 1)) }}</span>@endif</td><td>{{ $row->employee_number }}</td><td>{{ $row->name }}</td><td>{{ $row->company?->short_name ?? '—' }}</td><td>{{ $row->group?->name ?? '—' }}</td><td>{{ $row->department }}</td><td>{{ $row->hikcentral_id ?? 'Local' }}</td><td><span class="badge">{{ $row->active ? 'Activo' : 'Inactivo' }}</span></td><td><div class="actions">@can('people.edit')<button class="secondary" wire:click="editPerson({{ $row->id }})">Editar</button>@endcan @if($row->active && auth()->user()->can('people.deactivate'))<button class="secondary" wire:click="setPersonActive({{ $row->id }}, false)">Desactivar</button>@elseif(!$row->active && auth()->user()->can('people.reactivate'))<button class="secondary" wire:click="setPersonActive({{ $row->id }}, true)">Reactivar</button>@endif</div></td></tr>
                 @empty<tr><td colspan="9" class="empty">{{ $section === 'people' ? 'No hay personal activo.' : 'No hay personal inactivo.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -66,7 +66,6 @@
                                     @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
                                 </x-select>
                             @endif
-                            <label class="check"><input type="checkbox" wire:model="active"> Persona activa</label>
                         </div>
                         <div class="actions"><button wire:loading.attr="disabled">Guardar</button><button type="button" class="secondary" wire:click="closePersonModal">Cancelar</button></div>
                     </form>
@@ -77,11 +76,11 @@
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar placa" wire:model.live.debounce.400ms="search" />
-                @if($section === 'vehicles')<button type="button" wire:click="createVehicle">+ Añadir vehículo</button>@endif
+                @if($section === 'vehicles' && auth()->user()->can('vehicles.create'))<button type="button" wire:click="createVehicle">+ Añadir vehículo</button>@endif
             </div>
             @error('vehicle')<div role="alert" class="alert error">{{ $message }}</div>@enderror
             <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Placa</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Versión</th><th>Color</th><th>RFID asignado</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="vehicle-{{ $row->id }}"><td><img class="vehicle-photo" src="{{ $row->photo_path ? route('vehicles.photo', $row) : asset('images/default-vehicle.svg') }}" alt="Fotografía de {{ $row->plate }}"></td><td>{{ $row->plate }}</td>@if(isset(\App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership]))<td>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership] }}</td>@else<td><span class="badge badge-denied" title="Falta definir si el vehículo es personal o de la empresa"><span aria-hidden="true">⚠</span> Sin clasificar: definir personal/empresa</span></td>@endif<td>{{ $row->brand ?? '—' }}</td><td>{{ $row->model ?? '—' }}</td><td>{{ $row->version ?? '—' }}</td><td>{{ $row->color ?? '—' }}</td><td>{{ $row->assignments->pluck('tag.number')->push($row->hikcentralRfidTag?->number)->filter(fn ($number) => $number !== null)->uniqueStrict()->implode(', ') }}</td><td><div class="actions"><button class="secondary" wire:click="editVehicle({{ $row->id }})">Editar</button><button type="button" class="danger" wire:click="deleteVehicle({{ $row->id }})" data-confirm="¿Eliminar este vehículo de SmartGate? Se revocarán sus tarjetas, incluso las compartidas con personas, y se solicitará su baja en los equipos donde SmartGate las haya enviado. HikCentral no se modificará: allí las tarjetas pueden seguir activas." wire:loading.attr="disabled" wire:target="deleteVehicle">Eliminar</button></div></td></tr>
+                @forelse($rows as $row)<tr wire:key="vehicle-{{ $row->id }}"><td><img class="vehicle-photo" src="{{ $row->photo_path ? route('vehicles.photo', $row) : asset('images/default-vehicle.svg') }}" alt="Fotografía de {{ $row->plate }}"></td><td>{{ $row->plate }}</td>@if(isset(\App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership]))<td>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership] }}</td>@else<td><span class="badge badge-denied" title="Falta definir si el vehículo es personal o de la empresa"><span aria-hidden="true">⚠</span> Sin clasificar: definir personal/empresa</span></td>@endif<td>{{ $row->brand ?? '—' }}</td><td>{{ $row->model ?? '—' }}</td><td>{{ $row->version ?? '—' }}</td><td>{{ $row->color ?? '—' }}</td><td>{{ $row->assignments->pluck('tag.number')->push($row->hikcentralRfidTag?->number)->filter(fn ($number) => $number !== null)->uniqueStrict()->implode(', ') }}</td><td><div class="actions">@can('vehicles.edit')<button class="secondary" wire:click="editVehicle({{ $row->id }})">Editar</button>@endcan @if($row->active && auth()->user()->can('vehicles.deactivate'))<button class="secondary" wire:click="setVehicleActive({{ $row->id }}, false)">Desactivar</button>@elseif(!$row->active && auth()->user()->can('vehicles.reactivate'))<button class="secondary" wire:click="setVehicleActive({{ $row->id }}, true)">Reactivar</button>@endif @can('vehicles.delete')<button type="button" class="danger" wire:click="deleteVehicle({{ $row->id }})" data-confirm="¿Eliminar este vehículo de SmartGate? Se revocarán sus tarjetas, incluso las compartidas con personas, y se solicitará su baja en los equipos donde SmartGate las haya enviado. HikCentral no se modificará: allí las tarjetas pueden seguir activas." wire:loading.attr="disabled" wire:target="deleteVehicle">Eliminar</button>@endcan</div></td></tr>
                 @empty<tr><td colspan="9" class="empty">{{ $section === 'vehicles' ? 'No hay vehículos activos.' : 'No hay vehículos inactivos.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -119,7 +118,6 @@
                                 </x-select>
                             @endif
                             <x-input label="Fotografía (opcional)" type="file" wire:model="vehiclePhoto" accept="image/jpeg,image/png,image/webp" autofocus />
-                            <label class="check"><input type="checkbox" wire:model="active"> Vehículo activo</label>
                         </div>
                         <div wire:loading wire:target="vehiclePhoto" class="muted small">Cargando fotografía…</div>
                         @if($vehiclePhoto && $vehiclePhoto->isPreviewable())
@@ -147,7 +145,7 @@
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar RFID" wire:model.live.debounce.400ms="search" />
-                <button type="button" wire:click="createRfid">+ Añadir RFID</button>
+                @can('rfid.create')<button type="button" wire:click="createRfid">+ Añadir RFID</button>@endcan
             </div>
             <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th><th>Fecha de registro</th></tr></thead><tbody>
                 @forelse($rows as $row)<tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>@if($row->for_vehicles)<span class="badge">Para vehículos</span>@else<span class="muted">General</span>@endif</td><td>{{ \App\Support\Settings::local($row->created_at) }}</td></tr>
@@ -213,10 +211,10 @@
         <section class="card">
             <div class="toolbar">
                 <h2>Historial de asignaciones</h2>
-                <button type="button" wire:click="createAssignment">+ Añadir asignación</button>
+                @can('rfid.assign')<button type="button" wire:click="createAssignment">+ Añadir asignación</button>@endcan
             </div>
             <div class="table-wrap"><table><thead><tr><th>RFID</th><th>Persona</th><th>Vehículo</th><th>Desde</th><th>Revocada</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="assignment-{{ $row->id }}"><td>{{ $row->tag->number }}</td><td>{{ $row->person?->name ?? '—' }}</td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->assigned_at) }}</td><td>{{ $row->revoked_at ? \App\Support\Settings::local($row->revoked_at) : 'Activa' }}</td><td>@unless($row->revoked_at)<button class="danger" wire:click="revoke({{ $row->id }})" data-confirm="¿Revocar este RFID y solicitar la baja en todos sus equipos?">Revocar</button>@endunless</td></tr>
+                @forelse($rows as $row)<tr wire:key="assignment-{{ $row->id }}"><td>{{ $row->tag->number }}</td><td>{{ $row->person?->name ?? '—' }}</td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ \App\Support\Settings::local($row->assigned_at) }}</td><td>{{ $row->revoked_at ? \App\Support\Settings::local($row->revoked_at) : 'Activa' }}</td><td>@can('rfid.revoke')@unless($row->revoked_at)<button class="danger" wire:click="revoke({{ $row->id }})" data-confirm="¿Revocar este RFID y solicitar la baja en todos sus equipos?">Revocar</button>@endunless @endcan</td></tr>
                 @empty<tr><td colspan="6" class="empty">No hay asignaciones.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -224,7 +222,7 @@
             <h2>Confirmaciones por dispositivo · últimas 100 operaciones</h2>
             <p class="muted">pending = en cola · applied = confirmado · failed = error · cancelled = alta cancelada por revocación.</p>
             <div class="table-wrap"><table><thead><tr><th>RFID</th><th>Equipo</th><th>Operación</th><th>Estado</th><th>Detalle</th><th></th></tr></thead><tbody>
-                @forelse($provisionings as $item)<tr wire:key="provisioning-{{ $item->id }}"><td>{{ $item->assignment->tag->number }}</td><td>{{ $item->device->name }}</td><td>{{ $item->operation }}</td><td><span class="badge">{{ $item->status }}</span></td><td>{{ $item->last_error }}</td><td>@if($item->status === 'failed')<button class="secondary" wire:click="retryProvisioning({{ $item->id }})">Reintentar</button>@endif</td></tr>
+                @forelse($provisionings as $item)<tr wire:key="provisioning-{{ $item->id }}"><td>{{ $item->assignment->tag->number }}</td><td>{{ $item->device->name }}</td><td>{{ $item->operation }}</td><td><span class="badge">{{ $item->status }}</span></td><td>{{ $item->last_error }}</td><td>@if($item->status === 'failed' && auth()->user()->can('rfid.retry'))<button class="secondary" wire:click="retryProvisioning({{ $item->id }})">Reintentar</button>@endif</td></tr>
                 @empty<tr><td colspan="6" class="empty">No hay operaciones remotas.</td></tr>@endforelse
             </tbody></table></div>
         </section>
@@ -232,7 +230,7 @@
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar por nombre, nombre corto o ubicación" wire:model.live.debounce.400ms="search" />
-                @if(auth()->user()->hasRole('Administrador'))<button type="button" wire:click="createCompany">+ Añadir empresa</button>@endif
+                @if(auth()->user()->hasRole('Administrador') && auth()->user()->can('companies.create'))<button type="button" wire:click="createCompany">+ Añadir empresa</button>@endif
             </div>
             <div class="table-wrap">
                 <table>
@@ -255,8 +253,8 @@
                                 </td>
                                 <td>
                                     <div class="actions">
-                                        <button type="button" class="secondary" wire:click="editCompany({{ $row->id }})">Editar</button>
-                                        @if(auth()->user()->hasRole('Administrador'))<button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" data-confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>@endif
+                                        @can('companies.edit')<button type="button" class="secondary" wire:click="editCompany({{ $row->id }})">Editar</button>@endcan
+                                        @if(auth()->user()->hasRole('Administrador') && auth()->user()->can('companies.delete'))<button type="button" class="danger" wire:click="deleteCompany({{ $row->id }})" data-confirm="¿Eliminar esta empresa del catálogo?" wire:loading.attr="disabled" wire:target="deleteCompany">Eliminar</button>@endif
                                     </div>
                                 </td>
                             </tr>
@@ -293,6 +291,7 @@
         @endif
     @elseif($section === 'devices')
         <div class="alert">ISAPI requiere validación por modelo y firmware. No active lectura/escritura hasta probar en un equipo de ensayo. El DS-K2801 puede requerir otro protocolo o SDK; su compatibilidad no está confirmada.</div>
+        @if(($editingId && auth()->user()->can('devices.edit')) || (!$editingId && auth()->user()->can('devices.create')))
         @if($editingId)
             <div class="modal-backdrop" wire:click.self="resetForm" wire:keydown.escape.window="resetForm">
                 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
@@ -323,8 +322,6 @@
                         </x-select>
                     @endif
                 </div>
-                <label class="check"><input type="checkbox" wire:model="readEnabled"> Lectura ISAPI validada y habilitada</label>
-                <label class="check"><input type="checkbox" wire:model="writeEnabled"> Escritura ISAPI validada y habilitada</label>
                 <div class="actions"><button wire:loading.attr="disabled">Guardar</button><button class="secondary" type="button" wire:click="resetForm">{{ $editingId ? 'Cancelar' : 'Limpiar' }}</button></div>
             </form>
         @if($editingId)
@@ -333,7 +330,8 @@
         @else
         </section>
         @endif
-        @if(auth()->user()->hasRole('Administrador'))
+        @endif
+        @if(auth()->user()->hasRole('Administrador') && auth()->user()->can('devices.create'))
         <section class="card">
             <h2>Disponibles en HikCentral</h2>
             <p class="muted">Equipos obtenidos en la última sincronización de HikCentral. No forman parte del sistema hasta que los agregue; después complete su URL ISAPI, credenciales y ubicación.@if($companies->count() === 1) Se asignarán a la empresa <strong>{{ $companies->first()->name }}</strong>.@elseif($companies->count() >= 2) Elija la empresa de cada equipo antes de agregarlo.@endif</p>
@@ -343,22 +341,22 @@
             </tbody></table></div>
         </section>
         @endif
-        @can('devices.manage')
+        @can('devices.view')
         <section class="card">
             <h2>Lectores</h2>
             <p class="muted">Los lectores de cada equipo se detectan automáticamente con los eventos recibidos (HikCentral no permite listarlos). Defina cuál registra entradas y cuál salidas; el sentido se propone a partir del nombre del lector. Si un lector queda «No determinado» se usa el sentido del dispositivo. Al cambiarlo se corrigen también los movimientos ya registrados de ese lector. Vincule en Pareja de carril los lectores enfrentados del mismo equipo para agrupar sus lecturas de vehículos.</p>
             @error('readerPair')<div role="alert" class="alert error">{{ $message }}</div>@enderror
             <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Puerta</th><th>Lector</th><th>Último evento</th><th>Sentido</th><th>Pareja de carril</th></tr></thead><tbody>
                 @forelse($deviceReaders as $reader)<tr wire:key="reader-{{ $reader->id }}"><td>{{ $reader->device->name }}</td><td>{{ $reader->door_name ?? '—' }}</td><td>{{ $reader->label() }}<br><small>ID {{ $reader->external_id }}</small></td><td>{{ $reader->last_seen_at ? \App\Support\Settings::local($reader->last_seen_at) : '—' }}</td>
-                    <td><select aria-label="Sentido de {{ $reader->label() }}" wire:change="setReaderDirection({{ $reader->id }}, $event.target.value)">@foreach(\App\Models\DeviceReader::DIRECTIONS as $value => $label)<option value="{{ $value }}" @selected($reader->direction === $value)>{{ $label }}</option>@endforeach</select></td>
-                    <td><select aria-label="Pareja de carril de {{ $reader->label() }}" wire:change="setReaderPair({{ $reader->id }}, $event.target.value)" wire:loading.attr="disabled" wire:target="setReaderPair"><option value="">Sin pareja</option>@foreach($deviceReaders->where('device_id', $reader->device_id) as $candidate)@if($candidate->id !== $reader->id && ($candidate->paired_reader_id === null || (int) $candidate->paired_reader_id === $reader->id))<option value="{{ $candidate->id }}" @selected((int) $reader->paired_reader_id === $candidate->id)>{{ $candidate->label() }} · {{ $candidate->door_name ?? 'Sin puerta' }}</option>@endif @endforeach</select></td></tr>
+                    <td><select aria-label="Sentido de {{ $reader->label() }}" wire:change="setReaderDirection({{ $reader->id }}, $event.target.value)" @disabled(!auth()->user()->can('devices.edit'))>@foreach(\App\Models\DeviceReader::DIRECTIONS as $value => $label)<option value="{{ $value }}" @selected($reader->direction === $value)>{{ $label }}</option>@endforeach</select></td>
+                    <td><select aria-label="Pareja de carril de {{ $reader->label() }}" wire:change="setReaderPair({{ $reader->id }}, $event.target.value)" wire:loading.attr="disabled" wire:target="setReaderPair" @disabled(!auth()->user()->can('devices.edit'))><option value="">Sin pareja</option>@foreach($deviceReaders->where('device_id', $reader->device_id) as $candidate)@if($candidate->id !== $reader->id && ($candidate->paired_reader_id === null || (int) $candidate->paired_reader_id === $reader->id))<option value="{{ $candidate->id }}" @selected((int) $reader->paired_reader_id === $candidate->id)>{{ $candidate->label() }} · {{ $candidate->door_name ?? 'Sin puerta' }}</option>@endif @endforeach</select></td></tr>
                 @empty<tr><td colspan="6" class="empty">Aún no se han detectado lectores. Aparecerán al recibir eventos de los equipos.</td></tr>@endforelse
             </tbody></table></div>
         </section>
         @endcan
         <section class="card">
             <div class="table-wrap"><table><thead><tr><th>Equipo</th><th>Modelo</th><th>IP / estado</th><th>Ubicación</th><th>Lectura / escritura</th><th>Última lectura</th><th>Error</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small><br><small>{{ $row->company?->name ?? 'Sin empresa' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions"><button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@if($row->read_enabled)<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif<button class="danger" wire:click="deleteDevice({{ $row->id }})" data-confirm="¿Eliminar este dispositivo de SmartGate? Si sigue en HikCentral volverá a la lista de disponibles. Solo es posible si no tiene movimientos ni envíos de RFID." wire:loading.attr="disabled" wire:target="deleteDevice">Eliminar</button></div></td></tr>
+                @forelse($rows as $row)<tr wire:key="device-{{ $row->id }}"><td>{{ $row->name }}<br><small>{{ $row->base_url ?? 'Sin URL ISAPI' }}</small>@if($row->source)<br><span class="badge">{{ $row->source === 'hikcentral' ? 'HikCentral' : 'interfazH' }}</span>@endif</td><td>{{ $row->model }}@if($row->serial)<br><small>{{ $row->serial }}</small>@endif</td><td>{{ $row->ip_address ? $row->ip_address.($row->port ? ':'.$row->port : '') : '—' }}@if($row->online !== null)<br><small>{{ $row->online ? 'En línea' : 'Fuera de línea' }}</small>@endif</td><td>{{ $row->location ?: '—' }}<br><small>{{ \App\Models\DeviceReader::DIRECTIONS[$row->direction] ?? $row->direction }} · {{ $row->readers_count }} {{ $row->readers_count === 1 ? 'lector' : 'lectores' }}</small><br><small>{{ $row->company?->name ?? 'Sin empresa' }}</small></td><td>{{ $row->read_enabled ? 'Sí' : 'No' }} / {{ $row->write_enabled ? 'Sí' : 'No' }}</td><td>{{ $row->last_polled_at ? \App\Support\Settings::local($row->last_polled_at) : 'Sin lectura' }}</td><td>{{ $row->last_error }}</td><td><div class="actions">@can('devices.edit')<button class="secondary" wire:click="editDevice({{ $row->id }})">Editar</button>@endcan @if($row->read_enabled && auth()->user()->can('devices.poll'))<button wire:click="poll({{ $row->id }})">Leer eventos</button>@endif @foreach(['read_enabled' => 'lectura', 'write_enabled' => 'escritura'] as $field => $label) @if(auth()->user()->can($row->$field ? 'devices.deactivate' : 'devices.reactivate'))<button class="secondary" wire:click="setDeviceEnabled({{ $row->id }}, '{{ $field }}', {{ $row->$field ? 'false' : 'true' }})" @if(!$row->$field) data-confirm="Confirme que {{ $label }} ISAPI fue validada para este equipo." @endif>{{ $row->$field ? 'Desactivar' : 'Activar' }} {{ $label }}</button>@endif @endforeach @can('devices.delete')<button class="danger" wire:click="deleteDevice({{ $row->id }})" data-confirm="¿Eliminar este dispositivo de SmartGate? Si sigue en HikCentral volverá a la lista de disponibles. Solo es posible si no tiene movimientos ni envíos de RFID." wire:loading.attr="disabled" wire:target="deleteDevice">Eliminar</button>@endcan</div></td></tr>
                 @empty<tr><td colspan="8" class="empty">Registre sus puntos de acceso.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
@@ -373,7 +371,7 @@
             </tbody></table></div>{{ $rows->links() }}
         </section>
     @elseif($section === 'integrations')
-        @can('settings.manage')
+        @if(auth()->user()->can('integrations.configure') && auth()->user()->can('settings.integration'))
             <section class="card">
                 <h2>Configuración de HikCentral</h2>
                 <p class="muted">Configure el acceso a OpenAPI Artemis. Los ajustes guardados tienen prioridad sobre las variables del servidor. La Key y el Secret se almacenan cifrados y no se muestran al volver a abrir esta pantalla.</p>
@@ -394,7 +392,7 @@
                     </div>
                 </form>
             </section>
-        @endcan
+        @endif
         <section class="card">
             <h2>Sincronización de HikCentral</h2>
             <p>Marque qué recursos desea traer y configure su frecuencia en minutos. Use 0 para sincronizar solo de forma manual (60 = cada hora, 1440 = cada día).</p>
@@ -405,12 +403,12 @@
                         @php($sync = $hikcentralSyncStatus[$key])
                         <fieldset>
                             <legend>{{ $label }}</legend>
-                            @can('settings.manage')
+                            @if(auth()->user()->can('integrations.configure') && auth()->user()->can('settings.integration'))
                                 <label class="check"><input type="checkbox" wire:model="hikcentralSync.{{ $key }}.enabled"> Habilitar {{ mb_strtolower($label) }}</label>
                                 <x-input label="Frecuencia (minutos)" type="number" min="0" :max="\App\Models\HikCentralSync::MAX_INTERVAL" step="1" wire:model="hikcentralSync.{{ $key }}.minutes" required />
                             @else
                                 <p>{{ ! $sync->enabled ? 'Deshabilitado' : ($sync->interval_minutes === 0 ? 'Solo manual' : 'Cada '.$sync->interval_minutes.' minutos') }}</p>
-                            @endcan
+                            @endif
                             <span class="muted small">Último intento: {{ $sync->last_started_at ? \App\Support\Settings::local($sync->last_started_at) : 'Sin intentos' }}</span>
                         </fieldset>
                     @endforeach
@@ -422,20 +420,20 @@
                         <p><strong>{{ $category }}</strong></p>
                         <div class="form-grid">
                             @foreach($types as $code => $typeLabel)
-                                @can('settings.manage')
+                                @if(auth()->user()->can('integrations.configure') && auth()->user()->can('settings.integration'))
                                     <label class="check"><input type="checkbox" value="{{ $code }}" wire:model="hikcentralEventTypes"> {{ $typeLabel }} <small class="muted">({{ $code }})</small></label>
                                 @else
                                     @if(in_array((string) $code, $hikcentralEventTypes, true))<span>{{ $typeLabel }} <small class="muted">({{ $code }})</small></span>@endif
-                                @endcan
+                                @endif
                             @endforeach
                         </div>
                     @endforeach
                 </fieldset>
                 <div class="actions">
-                    @can('settings.manage')
+                    @if(auth()->user()->can('integrations.configure') && auth()->user()->can('settings.integration'))
                         <button type="submit" class="secondary" wire:loading.attr="disabled">Guardar preferencias</button>
-                    @endcan
-                    <button type="button" wire:click="syncHikcentralNow" wire:loading.attr="disabled" data-confirm="¿Sincronizar ahora los recursos habilitados según las preferencias guardadas?">Sincronizar ahora</button>
+                    @endif
+                    @can('integrations.sync')<button type="button" wire:click="syncHikcentralNow" wire:loading.attr="disabled" data-confirm="¿Sincronizar ahora los recursos habilitados según las preferencias guardadas?">Sincronizar ahora</button>@endcan
                 </div>
             </form>
         </section>
@@ -443,7 +441,7 @@
             <h2>Grupo de bajas</h2>
             <p>Las personas que pertenezcan a este grupo de HikCentral, o a sus subgrupos, se darán de baja en SmartGate. Sus tarjetas RFID activas pasarán a inactivas y se solicitará su eliminación en los equipos.</p>
             <p class="muted small">Se aplica al guardar y en cada sincronización de grupos. Si una persona sale del grupo, se reactiva, pero sus tarjetas no se reasignan automáticamente.</p>
-            @can('settings.manage')
+            @if(auth()->user()->can('integrations.configure') && auth()->user()->can('settings.integration'))
                 <form wire:submit="saveHikcentralInactiveGroup">
                     <div class="form-grid">
                         <x-select label="Grupo de HikCentral para bajas" wire:model="hikcentralInactiveGroup">
@@ -458,13 +456,13 @@
                 </form>
             @else
                 <p>{{ $hikcentralGroups->firstWhere('hikcentral_index_code', $hikcentralInactiveGroup)?->name ?? 'Sin grupo de bajas' }}</p>
-            @endcan
+            @endif
         </section>
         <section class="card">
             <h2>Grupo de vehículos</h2>
             <p>Los registros de este grupo de HikCentral, o de sus subgrupos, representan vehículos. Al sincronizar Personas o Grupos se incorporan al catálogo de vehículos sin clasificar ni empresa; un administrador debe completar esos datos. No se listan en Personal y sus tarjetas se registran como <strong>tags de vehículo</strong> en la sincronización de Tarjetas; si corresponden a un vehículo de empresa activo, el tag se le asigna automáticamente.</p>
             <p class="muted small">Un tag de vehículo solo puede asignarse a un vehículo (solo o junto con su persona responsable). Se aplica al guardar y en cada sincronización de grupos.</p>
-            @can('settings.manage')
+            @if(auth()->user()->can('integrations.configure') && auth()->user()->can('settings.integration'))
                 <form wire:submit="saveHikcentralVehicleGroup">
                     <div class="form-grid">
                         <x-select label="Grupo de HikCentral para vehículos" wire:model="hikcentralVehicleGroup">
@@ -479,7 +477,7 @@
                 </form>
             @else
                 <p>{{ $hikcentralGroups->firstWhere('hikcentral_index_code', $hikcentralVehicleGroup)?->name ?? 'Sin grupo de vehículos' }}</p>
-            @endcan
+            @endif
         </section>
         <p class="muted small">Los resultados de cada sincronización se consultan en <a href="{{ route('logs-hikcentral') }}">Logs › Logs de sync de HikCentral</a>.</p>
     @elseif($section === 'logs-hikcentral')
@@ -525,10 +523,10 @@
                 </div>
             @endif
             <div class="actions">
-                <button wire:click="generateInterfaceHToken" wire:loading.attr="disabled" data-confirm="Generar un token nuevo revocará el token anterior. ¿Continuar?">
+                @if(auth()->user()->can('interfaceh.generate') && (!$interfaceHTokenActive || auth()->user()->can('interfaceh.revoke')))<button wire:click="generateInterfaceHToken" wire:loading.attr="disabled" data-confirm="Generar un token nuevo revocará el token anterior. ¿Continuar?">
                     {{ $interfaceHTokenActive ? 'Rotar token' : 'Generar token' }}
-                </button>
-                @if($interfaceHTokenActive)
+                </button>@endif
+                @if($interfaceHTokenActive && auth()->user()->can('interfaceh.revoke'))
                     <button class="danger" wire:click="revokeInterfaceHToken" wire:loading.attr="disabled" data-confirm="¿Revocar el token? interfazH perderá acceso hasta que configure uno nuevo.">Revocar token</button>
                 @endif
             </div>
@@ -621,7 +619,45 @@
                 <p class="muted small">Un administrador de base de datos sí puede alterar la bitácora: para evidencia inmutable configure un destino externo de solo anexado.</p>
             @endif
         </section>
+    @elseif($section === 'users' && $showRoleEditor)
+        <form wire:submit="saveRole" wire:key="role-editor-{{ $editingRoleId }}" wire:keydown.escape.window="closeRoleEditor" x-data x-init="window.scrollTo(0, 0)">
+            <section class="card">
+                <div class="toolbar">
+                    <div>
+                        <h2>Permisos y empresas: {{ $roles->firstWhere('id', $editingRoleId)?->name }}</h2>
+                        <p class="muted small">Cada acción permite consultar su módulo. La configuración de HikCentral requiere tanto «Configurar HikCentral» como «Autorizar configuración de HikCentral».</p>
+                    </div>
+                    <button type="button" class="secondary" wire:click="closeRoleEditor">← Volver a usuarios y roles</button>
+                </div>
+                <h3>Permisos por módulo</h3>
+                <div class="permission-grid">
+                    @foreach($permissions->groupBy(fn ($permission) => explode('.', $permission->name)[0]) as $module => $modulePermissions)
+                        <fieldset><legend>{{ \App\Support\Permissions::moduleLabel($module) }}</legend>
+                            @foreach($modulePermissions->sortBy(fn ($permission) => str_ends_with($permission->name, '.view') ? 0 : 1) as $permission)
+                                <label class="check"><input type="checkbox" wire:model="rolePermissions" value="{{ $permission->name }}"> {{ \App\Support\Permissions::label($permission->name) }}</label>
+                            @endforeach
+                        </fieldset>
+                    @endforeach
+                </div>
+            </section>
+            <section class="card">
+                <h3>Empresas visibles</h3>
+                <p class="muted small">Si no se selecciona ninguna empresa, el rol no verá datos de empresas. El administrador siempre conserva acceso total.</p>
+                <div class="permission-grid">
+                    @forelse($roleCompanies as $company)
+                        <label class="check"><input type="checkbox" wire:model="roleCompanyIds" value="{{ $company->id }}"> {{ $company->name }}</label>
+                    @empty
+                        <p class="muted">No hay empresas registradas.</p>
+                    @endforelse
+                </div>
+            </section>
+            <div class="save-bar">
+                <button wire:loading.attr="disabled">Guardar permisos y empresas</button>
+                <button type="button" class="secondary" wire:click="closeRoleEditor">Cancelar</button>
+            </div>
+        </form>
     @elseif($section === 'users')
+        @if(($editingId && auth()->user()->can('users.edit')) || (!$editingId && auth()->user()->can('users.create')))
         <section class="card">
             <h2>{{ $editingId ? 'Editar usuario y rol' : 'Crear usuario' }}</h2>
             <form wire:submit="saveUser">
@@ -634,10 +670,16 @@
                 <div class="actions"><button>Guardar usuario</button><button type="button" class="secondary" wire:click="resetForm">Limpiar</button></div>
             </form>
         </section>
+        @endif
+        @can('users.view')
         <section class="card">
             <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th>Roles</th><th></th></tr></thead><tbody>
-                @foreach($rows as $row)<tr wire:key="user-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->email }}</td><td>{{ $row->getRoleNames()->join(', ') }}</td><td><button class="secondary" wire:click="editUser({{ $row->id }})">Editar</button></td></tr>@endforeach
+                @foreach($rows as $row)<tr wire:key="user-{{ $row->id }}"><td>{{ $row->name }}</td><td>{{ $row->email }}</td><td>{{ $row->getRoleNames()->join(', ') }}</td><td>@can('users.edit')<button class="secondary" wire:click="editUser({{ $row->id }})">Editar</button>@endcan</td></tr>@endforeach
             </tbody></table></div>{{ $rows->links() }}
+        </section>
+        @endcan
+        @can('roles.view')
+        <section class="card">
             <h3>Permisos y empresas por rol</h3>
             <div class="table-wrap"><table><thead><tr><th>Rol</th><th>Permisos</th><th>Empresas con acceso</th><th></th></tr></thead><tbody>
                 @foreach($roles as $item)
@@ -646,95 +688,134 @@
                         <td>{{ $item->name }}</td>
                         <td>{{ $item->name === 'Administrador' ? 'Acceso total' : $item->permissions->pluck('name')->join(' · ') }}</td>
                         <td>{{ $item->name === 'Administrador' ? 'Todas las empresas' : ($assignedCompanies->isEmpty() ? 'Ninguna (sin datos de empresas)' : $assignedCompanies->pluck('name')->join(', ')) }}</td>
-                        <td>@unless($item->name === 'Administrador')<button class="secondary" wire:click="editRole({{ $item->id }})">Editar permisos y empresas</button>@endunless</td>
+                        <td>@if($item->name !== 'Administrador' && auth()->user()->hasRole('Administrador') && auth()->user()->can('roles.edit'))<button class="secondary" wire:click="editRole({{ $item->id }})">Editar permisos y empresas</button>@endif</td>
                     </tr>
                 @endforeach
             </tbody></table></div>
         </section>
-        @if($showRoleModal)
-            <div class="modal-backdrop" wire:click.self="closeRoleEditor" wire:keydown.escape.window="closeRoleEditor">
-                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="role-modal-title">
-                    <div class="modal-header">
-                        <h2 id="role-modal-title">Editar permisos y empresas</h2>
-                        <button type="button" class="modal-close" wire:click="closeRoleEditor" aria-label="Cerrar">&times;</button>
-                    </div>
-                    <form wire:submit="saveRole">
-                        <fieldset><legend>Permisos</legend>
-                            @foreach($permissions as $permission)
-                                <label class="check"><input type="checkbox" wire:model="rolePermissions" value="{{ $permission->name }}"> {{ $permission->name }}</label>
-                            @endforeach
-                        </fieldset>
-                        <fieldset><legend>Empresas visibles</legend>
-                            @forelse($roleCompanies as $company)
-                                <label class="check"><input type="checkbox" wire:model="roleCompanyIds" value="{{ $company->id }}"> {{ $company->name }}</label>
-                            @empty
-                                <p class="muted">No hay empresas registradas.</p>
-                            @endforelse
-                        </fieldset>
-                        <p class="muted">Si no se selecciona ninguna empresa, el rol no verá datos de empresas. El administrador siempre conserva acceso total.</p>
-                        <div class="actions"><button wire:loading.attr="disabled">Guardar permisos y empresas</button><button type="button" class="secondary" wire:click="closeRoleEditor">Cancelar</button></div>
-                    </form>
-                </div>
-            </div>
-        @endif
+        @endcan
     @elseif($section === 'backups')
         <section class="card">
-            <h2>Spatie Backup</h2>
-            <p>Respaldo de la base de datos y archivos privados. El cifrado del ZIP es opcional. Programación diaria a las 02:00 ({{ \App\Support\Settings::timezone() }}); limpieza a las 03:00 y monitoreo a las 04:00.</p>
-            <div class="alert">Requiere mysqldump y un worker de colas activo. BACKUP_ARCHIVE_PASSWORD es opcional; sin ella el ZIP queda sin cifrar. Conserve APP_KEY y, si se configura, la contraseña del respaldo fuera del servidor. Configure notificaciones y una copia externa antes de producción.</div>
-            @if(session('status'))<div class="alert" role="status">{{ session('status') }}</div>@endif
-            @if($errors->any())<div class="alert" role="alert">{{ $errors->first() }}</div>@endif
-            <button wire:click="backup" wire:loading.attr="disabled">Solicitar respaldo</button>
-            <form method="post" action="{{ route('backups.upload') }}" enctype="multipart/form-data">
+            <div class="toolbar">
+                <div class="backup-intro">
+                    <h2>Respaldo del sistema</h2>
+                    <p class="muted">Base de datos y archivos privados. Automático todos los días a las 02:00 ({{ \App\Support\Settings::timezone() }}); limpieza a las 03:00 y monitoreo a las 04:00.</p>
+                </div>
+                @can('backups.create')<button wire:click="backup" wire:loading.attr="disabled">Solicitar respaldo</button>@endcan
+            </div>
+            @can('backups.upload')
+            <form class="backup-upload" method="post" action="{{ route('backups.upload') }}" enctype="multipart/form-data">
                 @csrf
-                <label for="backup-file">Subir respaldo ZIP (máximo 1 GiB)</label>
-                <input id="backup-file" type="file" name="backup_file" accept=".zip,application/zip" required />
+                <label class="field">
+                    <span>Subir respaldo ZIP (máximo 1 GiB)</span>
+                    <input type="file" name="backup_file" accept=".zip,application/zip" required />
+                </label>
                 <button class="secondary">Subir y validar</button>
-                <p class="muted small">El servidor también debe permitir este tamaño de carga. Si el ZIP está cifrado, configure su contraseña en BACKUP_ARCHIVE_PASSWORD.</p>
             </form>
-            <h3>Archivos completados · almacenamiento privado</h3>
-            <ul>
-                @forelse($backups as $file)
-                    @php($filename = basename($file))
-                    <li>
-                        <strong>{{ $filename }}</strong>
-                        <a href="{{ route('backups.download', ['backup' => $filename]) }}">Descargar</a>
-                        <form method="post" action="{{ route('backups.restore', ['backup' => $filename]) }}">
-                            @csrf
-                            <label>Para restaurar, escribe RESTAURAR</label>
-                            <input name="confirmation" required autocomplete="off" aria-label="Confirmación de restauración" />
-                            <button class="secondary">Restaurar</button>
-                        </form>
-                    </li>
-                @empty
-                    <li>Aún no hay respaldos completados.</li>
-                @endforelse
-            </ul>
-            <p class="alert">La restauración reemplaza la base de datos y los archivos privados. Antes de hacerlo se genera un respaldo de seguridad. Tras restaurar, puede ser necesario volver a iniciar sesión.</p>
-            <h3>Actividad reciente</h3>
-            <ul>
-                @forelse($backupActivity as $event)
-                    <li>{{ match($event->description) {
-                        'backup.requested' => 'Respaldo solicitado',
-                        'backup.completed' => 'Respaldo completado',
-                        'backup.failed' => 'Respaldo fallido',
-                        'backup.downloaded' => 'Respaldo descargado',
-                        'backup.uploaded' => 'Respaldo subido',
-                        'backup.restore.requested' => 'Restauración solicitada',
-                        'backup.restore.completed' => 'Restauración completada',
-                        'backup.restore.failed' => 'Restauración fallida',
-                        default => $event->description,
-                    } }} · {{ \App\Support\Settings::local($event->created_at) }}</li>
-                @empty
-                    <li>Aún no hay actividad de respaldos.</li>
-                @endforelse
-            </ul>
+            @endcan
+            <details class="small muted">
+                <summary>Requisitos y recomendaciones</summary>
+                <p>Requiere mysqldump y un worker de colas activo. BACKUP_ARCHIVE_PASSWORD es opcional; sin ella el ZIP queda sin cifrar. Conserve APP_KEY y, si se configura, la contraseña del respaldo fuera del servidor. El servidor también debe permitir el tamaño de carga. Configure notificaciones y una copia externa antes de producción.</p>
+            </details>
+        </section>
+
+        <section class="card" x-data="{ restore: null }" @keydown.escape.window="restore = null">
+            <h2>Respaldos disponibles</h2>
+            <div class="table-wrap">
+                <table class="backup-table">
+                    <thead>
+                        <tr>
+                            <th>Nombre</th>
+                            @can('backups.download')<th>Descargar</th>@endcan
+                            @can('backups.restore')<th>Restaurar</th>@endcan
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($backups as $file)
+                            @php($filename = basename($file))
+                            @php($disk = \Illuminate\Support\Facades\Storage::disk('backups'))
+                            <tr wire:key="backup-{{ $filename }}">
+                                <td>
+                                    <strong>{{ $filename }}</strong><br>
+                                    <small>{{ \App\Support\Settings::local(\Carbon\CarbonImmutable::createFromTimestampUTC($disk->lastModified($file))) }} · {{ \Illuminate\Support\Number::fileSize($disk->size($file), precision: 1) }}</small>
+                                </td>
+                                @can('backups.download')
+                                <td><a class="button secondary" href="{{ route('backups.download', ['backup' => $filename]) }}">Descargar</a></td>
+                                @endcan
+                                @can('backups.restore')
+                                <td><button type="button" class="danger" data-name="{{ $filename }}" data-url="{{ route('backups.restore', ['backup' => $filename]) }}" @click="restore = { ...$el.dataset }">Restaurar</button></td>
+                                @endcan
+                            </tr>
+                        @empty
+                            <tr><td colspan="3" class="empty">Aún no hay respaldos completados.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            @can('backups.restore')
+            <div wire:ignore>
+                <template x-if="restore">
+                    <div class="modal-backdrop" @click.self="restore = null">
+                        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="restore-title">
+                            <div class="modal-header">
+                                <h2 id="restore-title">Restaurar respaldo</h2>
+                                <button type="button" class="modal-close" aria-label="Cerrar" @click="restore = null">×</button>
+                            </div>
+                            <p class="backup-name"><strong x-text="restore.name"></strong></p>
+                            <p class="alert error">La restauración reemplaza la base de datos y los archivos privados. Antes de hacerlo se genera un respaldo de seguridad. Tras restaurar, puede ser necesario volver a iniciar sesión.</p>
+                            <form method="post" :action="restore.url">
+                                @csrf
+                                <label class="field">
+                                    <span>Para confirmar, escribe RESTAURAR</span>
+                                    <input name="confirmation" required pattern="RESTAURAR" autocomplete="off" x-init="$nextTick(() => $el.focus())" />
+                                </label>
+                                <div class="actions">
+                                    <button class="danger">Restaurar</button>
+                                    <button type="button" class="secondary" @click="restore = null">Cancelar</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </template>
+            </div>
+            @endcan
+        </section>
+
+        <section class="card">
+            <h2>Actividad reciente</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Evento</th><th>Fecha</th></tr></thead>
+                    <tbody>
+                        @forelse($backupActivity as $event)
+                            <tr>
+                                <td>{{ match($event->description) {
+                                    'backup.requested' => 'Respaldo solicitado',
+                                    'backup.completed' => 'Respaldo completado',
+                                    'backup.failed' => 'Respaldo fallido',
+                                    'backup.downloaded' => 'Respaldo descargado',
+                                    'backup.uploaded' => 'Respaldo subido',
+                                    'backup.restore.requested' => 'Restauración solicitada',
+                                    'backup.restore.completed' => 'Restauración completada',
+                                    'backup.restore.failed' => 'Restauración fallida',
+                                    default => $event->description,
+                                } }}</td>
+                                <td>{{ \App\Support\Settings::local($event->created_at) }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="2" class="empty">Aún no hay actividad de respaldos.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
         </section>
     @elseif($section === 'smtp')
         <section class="card">
             <h2>Servidor de correo saliente</h2>
             <p class="muted">Se usa para las notificaciones del sistema. Mientras no se configure, los correos se escriben en el log.</p>
             <form wire:submit="saveSmtp">
+                <fieldset @disabled(!auth()->user()->can('smtp.edit'))>
                 <div class="form-grid">
                     <x-input label="Servidor SMTP" wire:model="smtpHost" required maxlength="255" placeholder="smtp.ejemplo.com" />
                     <x-input label="Puerto" wire:model="smtpPort" type="number" min="1" max="65535" required />
@@ -744,9 +825,11 @@
                     <x-input label="Correo remitente" wire:model="smtpFromAddress" type="email" required maxlength="255" />
                     <x-input label="Nombre remitente" wire:model="smtpFromName" required maxlength="255" />
                 </div>
-                <div class="actions"><button wire:loading.attr="disabled">Guardar</button></div>
+                @can('smtp.edit')<div class="actions"><button wire:loading.attr="disabled">Guardar</button></div>@endcan
+                </fieldset>
             </form>
         </section>
+        @can('smtp.test')
         <section class="card">
             <h2>Enviar correo de prueba</h2>
             <form wire:submit="sendTestMail">
@@ -754,16 +837,19 @@
                 <div class="actions"><button wire:loading.attr="disabled">Enviar prueba</button></div>
             </form>
         </section>
+        @endcan
     @elseif($section === 'timezone')
         <section class="card">
             <h2>Zona horaria del sistema</h2>
             <p class="muted">Los registros se guardan siempre en UTC. Esta zona se usa para mostrar fechas, filtrar movimientos por día, exportar reportes y programar tareas como los respaldos.</p>
             <form wire:submit="saveTimezone">
+                <fieldset @disabled(!auth()->user()->can('timezone.edit'))>
                 <div class="form-grid">
                     <x-select label="Zona horaria" wire:model="timezone">@foreach($timezones as $zone)<option value="{{ $zone }}">{{ $zone }}</option>@endforeach</x-select>
                 </div>
                 <p>Hora actual en esta zona: <strong>{{ \App\Support\Settings::local(now()) }}</strong></p>
-                <div class="actions"><button wire:loading.attr="disabled">Guardar</button></div>
+                @can('timezone.edit')<div class="actions"><button wire:loading.attr="disabled">Guardar</button></div>@endcan
+                </fieldset>
             </form>
         </section>
     @endif

@@ -12,7 +12,7 @@ class PersonPhotoController extends Controller
 {
     public function __invoke(Person $person): StreamedResponse
     {
-        Gate::authorize('people.manage');
+        Gate::authorize('people.view');
         abort_unless(app(CompanyAccess::class)->constrain(Person::query(), 'people.company_id', request()->user())
             ->whereKey($person->id)->exists(), 404);
         $path = $person->hikcentral_photo_path;

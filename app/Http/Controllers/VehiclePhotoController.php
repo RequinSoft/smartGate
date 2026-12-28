@@ -12,7 +12,7 @@ class VehiclePhotoController extends Controller
 {
     public function __invoke(Vehicle $vehicle): StreamedResponse
     {
-        Gate::authorize('vehicles.manage');
+        Gate::authorize('vehicles.view');
         abort_unless(app(CompanyAccess::class)->constrainVehicles(Vehicle::query(), request()->user())
             ->whereKey($vehicle->id)->exists(), 404);
         abort_unless($vehicle->photo_path, 404);

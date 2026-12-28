@@ -498,7 +498,7 @@ class RfidTest extends TestCase
         $readers = collect(range(1, 4))->map(fn (int $id) => DeviceReader::create(['device_id' => $this->device->id, 'external_id' => (string) $id]));
         [$first, $second, $third, $fourth] = $readers;
         $other = DeviceReader::create(['device_id' => $otherDevice->id, 'external_id' => '5']);
-        $operator = User::factory()->create()->assignRole('Operador')->givePermissionTo('devices.manage');
+        $operator = User::factory()->create()->assignRole('Operador')->givePermissionTo('devices.edit');
         $component = Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'devices'])
             ->call('setReaderPair', $first->id, (string) $second->id)->assertHasNoErrors()
             ->call('setReaderPair', $third->id, (string) $fourth->id)->assertHasNoErrors()

@@ -185,7 +185,7 @@ class BackupTest extends TestCase
         $filename = 'smartgate-backup-test-2026-12-18-120000.zip';
         Storage::disk('backups')->put('smartgate-backup-test/'.$filename, 'private archive');
         $operator = User::factory()->create()->assignRole('Operador');
-        $operator->givePermissionTo('backups.manage');
+        $operator->givePermissionTo(['backups.download', 'backups.restore', 'backups.upload']);
 
         $this->actingAs($operator)->get(route('backups.download', ['backup' => $filename]))->assertForbidden();
         $this->post(route('backups.restore', ['backup' => $filename]), ['confirmation' => 'RESTAURAR'])->assertForbidden();

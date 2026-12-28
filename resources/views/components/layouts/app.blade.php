@@ -5,13 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>SmartGate · Trazabilidad de acceso</title>
     <link rel="icon" href="{{ asset('favicon.ico') }}" sizes="any">
+    <x-theme-script />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @livewireStyles
 </head>
 <body>
     <header class="topbar">
-        <a href="{{ route('vehicle-events') }}" class="brand">Smart<span>Gate</span></a>
+        <a href="{{ route(auth()->check() ? (\App\Livewire\Workspace::homeSectionFor(auth()->user()) ?? 'vehicle-events') : 'vehicle-events') }}" class="brand">Smart<span>Gate</span></a>
         <span class="muted">Control de acceso · Trazabilidad RFID</span>
+        <div class="theme-switch" role="group" aria-label="Tema de la interfaz">
+            <button type="button" data-theme-choice="auto" title="Día de 07:00 a 19:00, noche el resto">Auto</button>
+            <button type="button" data-theme-choice="day">Día</button>
+            <button type="button" data-theme-choice="night">Noche</button>
+        </div>
         @auth
             <div class="account">{{ auth()->user()->isHiddenFromInterface() ? 'Administración' : auth()->user()->name }}
                 <form method="POST" action="{{ route('logout') }}">@csrf<button class="secondary">Salir</button></form>

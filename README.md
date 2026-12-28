@@ -6,13 +6,13 @@ Aplicación Laravel 13, Livewire 4 y MySQL/MariaDB para administrar RFID y consu
 
 - Autenticación sin registro público, limitación de intentos y usuarios con roles Administrador, Operador y Auditor. Un administrador puede editar los permisos y las empresas de cada rol.
 - Personal local e importación paginada desde HikCentral Professional 3.0.0.
-- **Administrativos > Empresas** permite crear, editar y eliminar empresas, además de buscarlas por nombre, nombre corto o ubicación. Requiere `settings.manage`. Las altas, cambios y bajas se consultan en **Auditorías > Empresas**.
+- **Administrativos > Empresas** permite consultar, crear, editar y eliminar empresas con permisos separados. Las altas y bajas siguen reservadas a Administrador. Los cambios se consultan en **Auditorías > Empresas**.
 - Las personas y las tarjetas RFID sin asignar se registran con una empresa; los vehículos de empresa tienen una empresa directa. Los vehículos personales heredan la empresa de la persona en su asignación RFID vigente. Cada rol ve únicamente las empresas asignadas; un rol sin empresas no ve datos de empresa y Administrador conserva acceso total. La configuración global, las integraciones, sus logs y los respaldos son exclusivos de Administrador.
 - La ubicación de una empresa es opcional y admite una dirección, coordenadas en formato `latitud, longitud` o un enlace HTTPS de Google Maps (incluido el enlace corto de **Compartir**). **Ver en Google Maps** abre la ubicación en una pestaña nueva, sin requerir una clave de API.
 - Administrativos > Grupos permite consultar y buscar los grupos recibidos de interfazH y HikCentral, con su grupo padre, origen, ID externo y número de personas asignadas directamente.
 - Vehículos con placa, marca, modelo, versión, color y fotografía opcional (con imagen predeterminada), tarjetas decimales conservadas como texto y asignaciones históricas persona/vehículo.
 - Eliminar un vehículo lo oculta en SmartGate y conserva su historial y placa; revoca todas sus asignaciones RFID, incluidas las compartidas con personas, y libera el RFID reservado localmente. Las bajas en los equipos donde SmartGate envió esas tarjetas se procesan en cola. HikCentral no se modifica: las tarjetas pueden seguir activas allí y se deben conciliar antes de reutilizarlas. Las sincronizaciones no vuelven a importar el vehículo eliminado.
-- Los enlaces Personal y Vehículos del bloque Operativos muestran solo registros activos. El bloque Inactivos contiene **Resumen de inactivos** (cuántas personas, vehículos, RFID y grupos están inactivos; un RFID está inactivo si no tiene asignación vigente, ya sea eliminado de HikCentral, revocado o nunca asignado), Personal inactivo, Vehículos inactivos, **RFID inactivos** y **Grupos inactivos** (eliminados de HikCentral), con los mismos permisos y edición para reactivarlos. El estado de un vehículo se cambia desde su formulario; los vehículos existentes se conservan activos al actualizar.
+- Los enlaces Personal y Vehículos del bloque Operativos muestran solo registros activos. El bloque Inactivos contiene **Resumen de inactivos** (cuántas personas, vehículos, RFID y grupos están inactivos; un RFID está inactivo si no tiene asignación vigente, ya sea eliminado de HikCentral, revocado o nunca asignado), Personal inactivo, Vehículos inactivos, **RFID inactivos** y **Grupos inactivos** (eliminados de HikCentral). Los botones para desactivar o reactivar personas y vehículos requieren sus permisos respectivos, independientemente de edición.
 - El Resumen del Panel cuenta únicamente personal y vehículos activos; se conservan los movimientos históricos de todos los registros.
 - En Eventos de vehículos, la tercera línea muestra las personas vinculadas actualmente al vehículo mediante asignaciones RFID vigentes y visibles para el usuario; si no hay ninguna, queda vacía.
 - Cada vehículo se clasifica como Personal o De la empresa desde su formulario; el tipo se muestra en ambos listados. Los vehículos existentes quedan Sin clasificar hasta que se editen.
@@ -97,7 +97,7 @@ Para desarrollo: `php artisan serve`. En producción sirva únicamente `public/`
 
 El inicio de sesión y el panel comparten la paleta azul marino y beige definida en [app.css](resources/css/app.css). Después de modificarla, regenere los estilos con `npm run build`.
 
-El usuario del servidor web y el de los workers necesitan escritura en `storage/` y `bootstrap/cache/`. Las fotografías de vehículos se guardan en el almacenamiento privado y solo las sirve la aplicación a usuarios con permiso para gestionar vehículos. Use un grupo compartido y permisos adecuados, no permisos globales `777`. Si ejecuta Artisan con otro usuario, asegure que los logs creados por ambos sigan siendo escribibles.
+El usuario del servidor web y el de los workers necesitan escritura en `storage/` y `bootstrap/cache/`. Las fotografías de vehículos se guardan en el almacenamiento privado y solo las sirve la aplicación a usuarios con permiso para consultarlos y acceso a la empresa correspondiente. Use un grupo compartido y permisos adecuados, no permisos globales `777`. Si ejecuta Artisan con otro usuario, asegure que los logs creados por ambos sigan siendo escribibles.
 
 ## Colas y programación
 
@@ -158,7 +158,7 @@ En **Configuración > HikCentral > Sincronización de HikCentral**, marque los r
 | Grupos | Importa el catálogo de organizaciones y su jerarquía. Vincula a las personas ya importadas sin reemplazar grupos de interfazH ni cambiar estados de baja. |
 | Tarjetas | Lee las tarjetas ligadas a cada persona en HikCentral (`person/personCode/personInfo`, sin `userId`). Registra y asigna localmente RFID decimales a personas activas ya vinculadas con HikCentral, preservando ceros iniciales. Omite conflictos y no repone asignaciones revocadas de la misma persona ni envía nada a dispositivos. |
 | Eventos | Lee eventos de acceso (`/api/acs/v1/door/events`) solo de las puertas de **dispositivos agregados al sistema** y de los tipos marcados en **Tipos de evento a leer**. Los registra en Movimientos con su nombre de tipo, sin duplicados. Si tiene frecuencia automática, además se relee como respaldo a las 23:59 de cada día (desde las 00:00 del día anterior) y el sábado a las 23:59 (los últimos 7 días), en la zona horaria configurada, por si un dispositivo subió eventos tarde. |
-| Fotos | Descarga retratos JPEG o PNG de hasta 5 MB de personas ya vinculadas. Los guarda en almacenamiento privado y se consultan en la columna Foto de Personal, con el permiso `people.manage`. |
+| Fotos | Descarga retratos JPEG o PNG de hasta 5 MB de personas ya vinculadas. Los guarda en almacenamiento privado y se consultan en la columna Foto de Personal, con el permiso `people.view` y acceso a su empresa. |
 
 En **Logs > Logs de sync de HikCentral** los administradores pueden consultar los 20 resultados registrados más recientes, con fecha, recurso, ejecución manual, automática o de respaldo, estado y conteos disponibles. Use **Actualizar historial** después de solicitar una sincronización.
 
@@ -288,13 +288,21 @@ La primera lectura recupera aproximadamente las últimas 24 horas; las siguiente
 | Operador | Personal, vehículos, RFID y consulta de movimientos |
 | Auditor | Consulta de movimientos, exportación y bitácora |
 
-Los permisos se verifican en el servidor para cada acción, no solamente al ocultar botones. No hay borrado de personas, vehículos, asignaciones ni movimientos desde la interfaz. La bitácora conserva actor, fecha, origen, IP y cambios, excluyendo contraseñas. Las solicitudes web se vinculan con su actor y entidad; los trabajos ejecutados por cola se registran como sistema.
+Los permisos se verifican en el servidor para cada acción, no solamente al ocultar botones. Cada acción concede también la consulta de su módulo, sin conceder otras acciones; la exportación concede consulta de movimientos. Crear, editar, desactivar, reactivar y eliminar son permisos independientes cuando esas acciones existen. RFID separa registro, asignación, revocación y reintentos; dispositivos separa lectura de eventos y activación de lectura/escritura; respaldos separa creación, descarga, subida y restauración. La eliminación de vehículos revoca sus asignaciones como parte de la operación. No hay borrado de personas, asignaciones ni movimientos desde la interfaz.
+
+La migración convierte los permisos `*.manage` existentes en los permisos específicos equivalentes, tanto para roles como para permisos directos de usuarios. Las restricciones por empresa y las funciones exclusivas de Administrador se conservan. Para configurar HikCentral se requieren `integrations.configure` y `settings.integration`; para sincronizar manualmente, `integrations.sync`. La migración no puede revertirse automáticamente sin perder cambios posteriores en permisos: restaure el respaldo anterior si necesita regresar a la versión previa.
+
+La bitácora conserva actor, fecha, origen, IP y cambios, excluyendo contraseñas. Las solicitudes web se vinculan con su actor y entidad; los trabajos ejecutados por cola se registran como sistema.
 
 La base de datos **no es un almacén criptográficamente inmutable**: un administrador de base de datos puede alterarla. Para requisitos regulatorios configure exportación externa WORM/solo anexado, políticas de conservación, monitoreo, privilegios separados y pruebas de restauración. Limite acceso a datos personales, documente la finalidad y defina retención según su normativa. No se incluye eliminación automática de evidencia.
 
+## Temas de la interfaz
+
+El encabezado permite elegir **Auto**, **Día** o **Noche**. Auto usa el tema de día de 07:00 a 19:00 según la zona horaria configurada y el de noche el resto. La elección se guarda en cada navegador. Los colores de ambos temas son las variables al inicio de `resources/css/app.css`.
+
 ## Configuración
 
-El bloque **Configuración** del menú (permiso `settings.manage`, otorgado al rol Administrador) agrupa:
+El bloque **Configuración** del menú es exclusivo de Administrador y exige los permisos específicos del módulo. Agrupa:
 
 - **Respaldos**.
 - **Correo SMTP**: servidor, puerto, seguridad (`smtp` = STARTTLS/sin cifrado, `smtps` = SSL/TLS implícito), usuario, contraseña (cifrada con `APP_KEY`, nunca se muestra ni se audita) y remitente. Incluye envío de un correo de prueba. Mientras no se configure se usa `MAIL_*` del `.env`.

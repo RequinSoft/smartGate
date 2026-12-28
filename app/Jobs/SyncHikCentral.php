@@ -116,7 +116,7 @@ class SyncHikCentral implements ShouldBeUnique, ShouldQueue
     private function cardActor(HikCentralSync $sync): User
     {
         $actor = User::find($sync->configured_by);
-        if (! $actor || ! Gate::forUser($actor)->allows('settings.manage') || ! Gate::forUser($actor)->allows('integrations.manage')) {
+        if (! $actor || ! Gate::forUser($actor)->allows('settings.integration') || ! Gate::forUser($actor)->allows('integrations.configure')) {
             throw new RuntimeException('Un administrador autorizado debe volver a guardar la sincronización de tarjetas.');
         }
 

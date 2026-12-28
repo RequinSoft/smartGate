@@ -20,7 +20,7 @@ class BackupController extends Controller
 {
     public function download(string $backup, BackupArchives $archives): StreamedResponse
     {
-        $this->authorizeBackupManagement();
+        $this->authorizeBackupManagement('backups.download');
         $path = $archives->relativePath($backup);
         Audit::record('backup.downloaded', properties: ['file' => $backup]);
 
@@ -32,7 +32,7 @@ class BackupController extends Controller
 
     public function restore(Request $request, string $backup, BackupArchives $archives): RedirectResponse
     {
-        $this->authorizeBackupManagement();
+        $this->authorizeBackupManagement('backups.restore');
         $request->validate(['confirmation' => ['required', 'in:RESTAURAR']]);
         $archives->relativePath($backup);
         Audit::record('backup.restore.requested', properties: [
@@ -49,7 +49,7 @@ class BackupController extends Controller
 
     public function upload(Request $request, BackupArchives $archives, BackupRestorer $restorer): RedirectResponse
     {
-        $this->authorizeBackupManagement();
+        $this->authorizeBackupManagement('backups.upload');
         $validated = $request->validate([
             'backup_file' => ['required', 'file', 'mimes:zip', 'extensions:zip', 'max:1048576'],
         ]);
@@ -75,9 +75,9 @@ class BackupController extends Controller
         return redirect()->route('backups')->with('status', 'Respaldo subido y validado. Ya puedes restaurarlo desde la lista.');
     }
 
-    private function authorizeBackupManagement(): void
+    private function authorizeBackupManagement(string $permission): void
     {
-        Gate::authorize('backups.manage');
+        Gate::authorize($permission);
         abort_unless(request()->user()?->hasRole('Administrador'), 403);
     }
 }
