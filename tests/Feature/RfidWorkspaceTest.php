@@ -13,6 +13,8 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\RfidService;
 use Database\Seeders\RoleSeeder;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -77,6 +79,57 @@ class RfidWorkspaceTest extends TestCase
             ->call('closeAssignmentModal')->assertHasNoErrors()->assertSet('number', '')->assertSet('personId', '')
             ->call('revoke', $assignmentId)->assertHasNoErrors();
         $this->assertDatabaseMissing('rfid_assignments', ['id' => $assignmentId, 'revoked_at' => null]);
+    }
+
+    public function test_rfid_catalog_shows_current_accessible_vehicle_or_an_empty_cell(): void
+    {
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $operator = User::factory()->create()->assignRole('Operador');
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $service = app(RfidService::class);
+        $person = Person::create(['employee_number' => 'A', 'name' => 'Persona', 'company_id' => $alpha->id]);
+        $vehicle = Vehicle::create(['plate' => 'ALFA-1', 'description' => 'Alfa', 'ownership' => 'company', 'company_id' => $alpha->id]);
+        $personal = Vehicle::create(['plate' => 'PERSONAL-1', 'description' => 'Personal', 'ownership' => 'personal']);
+        $assigned = RfidTag::create(['number' => '101', 'company_id' => $alpha->id]);
+        $service->assign($assigned->number, null, $vehicle->id, [], $admin);
+        $personalTag = RfidTag::create(['number' => '102', 'company_id' => $alpha->id]);
+        $service->assign($personalTag->number, $person->id, $personal->id, [], $admin);
+        $reserved = RfidTag::create(['number' => '103', 'company_id' => $alpha->id]);
+        $reservedVehicle = Vehicle::create(['plate' => 'ALFA-2', 'description' => 'Reservado', 'ownership' => 'company', 'company_id' => $alpha->id, 'hikcentral_rfid_tag_id' => $reserved->id]);
+        $service->assign($reserved->number, null, $reservedVehicle->id, [], $admin);
+        $reservedOnly = RfidTag::create(['number' => '104', 'company_id' => $alpha->id]);
+        Vehicle::create(['plate' => 'ALFA-3', 'description' => 'Reservado', 'ownership' => 'company', 'company_id' => $alpha->id, 'hikcentral_rfid_tag_id' => $reservedOnly->id]);
+        $revoked = RfidTag::create(['number' => '105', 'company_id' => $alpha->id]);
+        $service->revoke($service->assign($revoked->number, null, $vehicle->id, [], $admin)->id);
+        $personOnly = RfidTag::create(['number' => '106', 'company_id' => $alpha->id]);
+        $service->assign($personOnly->number, $person->id, null, [], $admin);
+        $free = RfidTag::create(['number' => '107', 'company_id' => $alpha->id]);
+        $otherCompany = RfidTag::create(['number' => '108', 'company_id' => $alpha->id]);
+        Vehicle::create(['plate' => 'BETA-1', 'description' => 'Beta', 'ownership' => 'company', 'company_id' => $beta->id, 'hikcentral_rfid_tag_id' => $otherCompany->id]);
+
+        $component = Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'rfid-tags'])
+            ->assertSee('Vehículo asignado')->assertDontSee('BETA-1');
+        $document = new DOMDocument;
+        $document->loadHTML($component->html(), LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($document);
+        foreach ([
+            $assigned->id => 'ALFA-1',
+            $personalTag->id => 'PERSONAL-1',
+            $reserved->id => 'ALFA-2',
+            $reservedOnly->id => 'ALFA-3',
+            $revoked->id => '',
+            $personOnly->id => '',
+            $free->id => '',
+            $otherCompany->id => '',
+        ] as $id => $plate) {
+            $cell = $xpath->query('//tr[@*[name()="wire:key"]="rfid-tag-'.$id.'"]/td[3]');
+            $this->assertCount(1, $cell);
+            $this->assertSame($plate, trim($cell->item(0)->textContent));
+        }
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'rfid-tags'])->assertSee('BETA-1');
     }
 
     public function test_rfid_catalog_and_assignment_modal_require_rfid_permission(): void

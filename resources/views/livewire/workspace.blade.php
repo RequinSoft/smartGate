@@ -61,12 +61,13 @@
                             <x-input label="Número de empleado" wire:model="number" required maxlength="32" />
                             <x-input label="Departamento / organización" wire:model="department" maxlength="255" />
                             @if($companies->isNotEmpty())
-                                <x-select label="Empresa" wire:model="personCompanyId" :required="!auth()->user()->hasRole('Administrador')">
+                                <x-select label="Empresa" wire:model="personCompanyId" :required="!auth()->user()->hasRole('Administrador')" :disabled="$personCompanyManaged">
                                     <option value="">{{ auth()->user()->hasRole('Administrador') ? 'Sin empresa' : 'Seleccionar…' }}</option>
                                     @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
                                 </x-select>
                             @endif
                         </div>
+                        @if($personCompanyManaged)<p class="muted small">La empresa se determina por el grupo de HikCentral.</p>@endif
                         <div class="actions"><button wire:loading.attr="disabled">Guardar</button><button type="button" class="secondary" wire:click="closePersonModal">Cancelar</button></div>
                     </form>
                 </div>
@@ -98,7 +99,7 @@
                             @if(!$editingId)
                                 <x-select label="RFID que se enviará a HikCentral" wire:model="vehicleRfidId" required>
                                     <option value="">Seleccionar…</option>
-                                    @foreach($vehicleRfidTags as $tag)<option value="{{ $tag->id }}">{{ $tag->number }}</option>@endforeach
+                                    @foreach($vehicleRfidTags as $tag)<option value="{{ $tag->id }}">{{ $tag->number }}{{ filled($tag->hikcentral_name) ? ' · '.$tag->hikcentral_name : '' }}</option>@endforeach
                                 </x-select>
                             @elseif($currentVehicleRfidNumber !== '')
                                 <p>RFID enviado a HikCentral: <strong>{{ $currentVehicleRfidNumber }}</strong></p>
@@ -147,9 +148,9 @@
                 <x-input label="Buscar RFID" wire:model.live.debounce.400ms="search" />
                 @can('rfid.create')<button type="button" wire:click="createRfid">+ Añadir RFID</button>@endcan
             </div>
-            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th><th>Fecha de registro</th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>@if($row->for_vehicles)<span class="badge">Para vehículos</span>@else<span class="muted">General</span>@endif</td><td>{{ \App\Support\Settings::local($row->created_at) }}</td></tr>
-                @empty<tr><td colspan="3" class="empty">No hay RFID registrados.</td></tr>@endforelse
+            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th><th>Vehículo asignado</th><th>Fecha de registro</th></tr></thead><tbody>
+                @forelse($rows as $row)<tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>@if($row->for_vehicles)<span class="badge">Para vehículos</span>@else<span class="muted">General</span>@endif</td><td>{{ collect([$row->activeAssignment?->vehicle?->plate, $row->hikcentralVehicle?->plate])->filter(fn ($plate) => $plate !== null)->uniqueStrict()->implode(', ') }}</td><td>{{ \App\Support\Settings::local($row->created_at) }}</td></tr>
+                @empty<tr><td colspan="4" class="empty">No hay RFID registrados.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showRfidModal)
@@ -234,13 +235,14 @@
             </div>
             <div class="table-wrap">
                 <table>
-                    <thead><tr><th>Nombre</th><th>Nombre corto</th><th>Ubicación</th><th>Acciones</th></tr></thead>
+                    <thead><tr><th>Nombre</th><th>Nombre corto</th><th>Grupos HikCentral</th><th>Ubicación</th><th>Acciones</th></tr></thead>
                     <tbody>
                         @forelse($rows as $row)
                             @php($mapsUrl = \App\Support\GoogleMapsLocation::url($row->location ?? ''))
                             <tr wire:key="company-{{ $row->id }}">
                                 <td>{{ $row->name }}</td>
                                 <td>{{ $row->short_name }}</td>
+                                <td>{{ $row->hikcentralGroups->map(fn ($group) => $group->name.($group->removed_at ? ' (inactivo)' : ''))->implode(', ') ?: '—' }}</td>
                                 <td>
                                     @if($row->location === null || $row->location === '')
                                         <span class="muted">—</span>
@@ -259,7 +261,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="4" class="empty">No se encontraron empresas.</td></tr>
+                            <tr><td colspan="5" class="empty">No se encontraron empresas.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -281,6 +283,16 @@
                             <x-input label="Ubicación (opcional)" wire:model="location" :maxlength="\App\Support\GoogleMapsLocation::MAX_URL_LENGTH" aria-describedby="company-location-help" />
                         </div>
                         <p id="company-location-help" class="muted small">Escriba una dirección completa, use coordenadas (latitud, longitud) o pegue el enlace que obtiene en Google Maps con Compartir → Copiar enlace.</p>
+                        @if(auth()->user()->hasRole('Administrador'))
+                            <fieldset>
+                                <legend>Grupos de HikCentral (opcional)</legend>
+                                @forelse($companyHikcentralGroups as $group)
+                                    <label class="check"><input type="checkbox" wire:model="companyHikcentralGroupIds" value="{{ $group->id }}"> {{ $group->name }} ({{ $group->hikcentral_index_code }}){{ $group->removed_at ? ' · inactivo' : '' }}</label>
+                                @empty<p class="muted">No hay grupos de HikCentral disponibles para asignar.</p>@endforelse
+                            </fieldset>
+                            <p class="muted small">Las personas de los grupos seleccionados se asignan automáticamente a esta empresa, incluso si ya pertenecen a otra. No incluye subgrupos salvo que también se seleccionen.</p>
+                            <p class="muted small">Los grupos configurados para vehículos o bajas no se muestran; las asociaciones existentes se conservan.</p>
+                        @endif
                         <div class="actions">
                             <button type="submit" wire:loading.attr="disabled">Guardar</button>
                             <button type="button" class="secondary" wire:click="closeCompanyModal">Cancelar</button>

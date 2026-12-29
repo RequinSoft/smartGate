@@ -190,6 +190,10 @@ php artisan smartgate:import-people
 
 Las listas de Artemis esperan `code: "0"` y `data: { total, list }`. El detalle por código de persona obtiene `cards[].cardNo`; las fotos se solicitan al mismo servidor Artemis con `personId` y `picUri`, sin seguir la URI como URL.
 
+En **Empresas**, un administrador puede asociar varios grupos vigentes de HikCentral a una empresa; cada grupo solo puede asociarse a una empresa. Las personas de los grupos seleccionados (no sus subgrupos, salvo que también se seleccionen) se asignan a esa empresa, incluso si tenían otra; se actualizan de inmediato las personas cuyo grupo de HikCentral ya se conoce y, posteriormente, mediante las sincronizaciones de **Personas** o **Grupos**. Al salir del grupo o quitar la asociación se elimina la empresa asignada automáticamente, salvo que el nuevo grupo esté vinculado a otra empresa. Mientras esté vigente la asociación no puede cambiarse manualmente la empresa de esas personas. Sincronice primero los grupos y las personas de HikCentral.
+
+El selector de empresas oculta los grupos configurados para vehículos y bajas, sin modificar asociaciones existentes. Sus subgrupos siguen disponibles por separado.
+
 Si las solicitudes permanecen en cola sin resultados, confirme que esté activo el worker de **SmartGate**, no solo el de otra aplicación. Si el historial indica un error de certificado, instale en HikCentral un certificado cuyo SAN coincida con el host de la URL. Para una CA interna, guarde su cadena PEM de confianza en el campo **Archivo de certificados CA**. La copia del certificado no sustituye la comprobación del nombre del host.
 
 HikCentral suele presentar un certificado autofirmado emitido para `127.0.0.1`. En lugar de desactivar la verificación como TGuard, use **Obtener huella** y guarde la configuración: SmartGate fija la llave pública (`sha256//...`, también `HIKCENTRAL_TLS_PIN`) y aborta antes de enviar la solicitud firmada si el servidor presenta otra llave. Si HikCentral renueva su certificado, vuelva a obtener la huella.
@@ -200,7 +204,11 @@ Al sincronizar **Personas** o **Grupos**, los registros de HikCentral en el grup
 
 Al crear un vehículo en SmartGate (personal o de empresa), se registra como persona mediante `/api/resource/v1/person/single/add`: la placa normalizada se envía como `personCode` y `personGivenName`, el modelo como `personFamilyName` y el grupo configurado como `orgIndexCode`. Es obligatorio seleccionar un RFID existente y disponible; su número se envía como `cards: [{"cardNo": "..."}]`, conservando ceros iniciales. Configure también **Usuario de HikCentral (userId)** en la misma pantalla (o `HIKCENTRAL_USER_ID` cuando no hay configuración guardada). No se envían fotografías ni huellas. La vigencia empieza al crear el registro y termina diez años después.
 
+En el selector se muestra junto al número el nombre del registro de persona o vehículo vinculado en HikCentral, cuando está disponible. Este nombre se obtiene y actualiza al sincronizar **Tarjetas**; los RFID sin nombre sincronizado muestran solo el número.
+
 El RFID debe pertenecer a una empresa autorizada, no estar inactivo, asignado ni reservado para otro vehículo; en vehículos de empresa debe ser de esa misma empresa o no tener empresa. Al confirmar el alta queda reservado mediante `vehicles.hikcentral_rfid_tag_id`, para impedir enviarlo o asignarlo a otro titular. Esta reserva no sustituye la asignación local: desde **Asignaciones RFID** se puede asignar al mismo vehículo, con persona responsable si es personal, conservando las reglas existentes.
+
+En **RFID**, el catálogo muestra la placa del vehículo de una asignación activa o una reserva de HikCentral, siempre que el usuario tenga acceso a ese vehículo. Si no hay vehículo asignado, la celda queda vacía.
 
 El alta es síncrona: sin grupo vigente, usuario, conexión o respuesta válida con ID, el vehículo no se guarda en SmartGate y el formulario muestra el error. El ID confirmado se conserva en `vehicles.hikcentral_person_id`. Antes de crear se consulta el catálogo remoto por placa: un registro con la misma placa, nombre, modelo y grupo se reutiliza, para poder reintentar después de una respuesta perdida sin duplicarlo; su detalle debe confirmar también el RFID seleccionado. Si los datos o el RFID no coinciden se bloquea el alta. Una falla de conexión puede dejar el registro creado en HikCentral aunque SmartGate no haya recibido confirmación. Editar vehículos existentes no crea ni modifica personas ni cambia su RFID en HikCentral.
 

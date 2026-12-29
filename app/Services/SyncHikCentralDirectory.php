@@ -24,7 +24,7 @@ use RuntimeException;
 
 class SyncHikCentralDirectory
 {
-    public function __construct(private HikCentralClient $client, private RfidService $rfid, private ApplyGroupStatus $status, private DeviceReaders $readers, private ImportHikCentralVehicle $vehicles) {}
+    public function __construct(private HikCentralClient $client, private RfidService $rfid, private ApplyGroupStatus $status, private DeviceReaders $readers, private ImportHikCentralVehicle $vehicles, private HikCentralCompanyAssignment $companies) {}
 
     public function groups(): array
     {
@@ -88,6 +88,13 @@ class SyncHikCentralDirectory
         foreach ($this->linkedPeople() as [$person, $row]) {
             $this->vehicles->import($row);
             $code = $row['orgIndexCode'] ?? null;
+            if (array_key_exists('orgIndexCode', $row)) {
+                if (is_int($code)) {
+                    $code = (string) $code;
+                }
+                Validator::make(['orgIndexCode' => $code], ['orgIndexCode' => 'nullable|string|max:255'])->validate();
+                $this->companies->observe($person, $code);
+            }
             if ((is_string($code) || is_int($code)) && isset($groups[$code])
                 && ($person->group_id === null || $person->group?->hikcentral_index_code !== null || $this->status->isInVehicleGroup($groups[$code]))
                 && $person->group_id !== $groups[$code]->id) {
@@ -129,6 +136,8 @@ class SyncHikCentralDirectory
                 'personCode' => $person->employee_number,
                 'appendInfo' => [6, 19],
             ]);
+            Validator::make($row, ['personName' => 'nullable|string|max:255'])->validate();
+            $hikcentralName = trim($row['personName'] ?? '');
             Validator::make($data, ['cards' => 'sometimes|array|list', 'cards.*.cardNo' => 'required|string|max:255'])->validate();
             if ((isset($data['code']) && (string) $data['code'] !== '200') || ($data['personCode'] ?? null) !== $person->employee_number
                 || (isset($data['personId']) && $data['personId'] !== $person->hikcentral_id)) {
@@ -150,11 +159,19 @@ class SyncHikCentralDirectory
                     unset($removedTags[$number]);
                     $restored++;
                 }
+                if ($hikcentralName !== '') {
+                    RfidTag::where('number', $number)->where(fn ($query) => $query
+                        ->whereNull('hikcentral_name')->orWhere('hikcentral_name', '!=', $hikcentralName))
+                        ->update(['hikcentral_name' => $hikcentralName]);
+                }
                 if ($readOnly) {
                     continue;
                 }
                 if ($vehicleEntry) {
                     $vehicleTags += (int) $this->registerVehicleTag($number);
+                    if ($hikcentralName !== '') {
+                        RfidTag::where('number', $number)->whereNull('hikcentral_name')->update(['hikcentral_name' => $hikcentralName]);
+                    }
                     $vehicleAssigned += (int) $this->assignVehicleTag($number, $row, $actor);
 
                     continue;
@@ -174,6 +191,9 @@ class SyncHikCentralDirectory
                         'id' => $row['personId'],
                         'code' => $row['personCode'],
                     ]);
+                    if ($hikcentralName !== '') {
+                        RfidTag::where('number', $number)->whereNull('hikcentral_name')->update(['hikcentral_name' => $hikcentralName]);
+                    }
                     $linked++;
                 } catch (ValidationException) {
                     $skipped++;

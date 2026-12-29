@@ -15,6 +15,7 @@ class ImportPeople
         private HikCentralClient $client,
         private ImportHikCentralVehicle $vehicles,
         private ApplyGroupStatus $groups,
+        private HikCentralCompanyAssignment $companies,
     ) {}
 
     public function run(): int
@@ -48,6 +49,9 @@ class ImportPeople
                     'name' => $row['personName'],
                     'department' => $row['orgIndexCode'] ?? null,
                 ])->save();
+                if (array_key_exists('orgIndexCode', $row)) {
+                    $this->companies->observe($person, $row['orgIndexCode']);
+                }
                 $group = Group::where('hikcentral_index_code', $row['orgIndexCode'] ?? null)->whereNull('removed_at')->first();
                 if ($group && $this->groups->isInVehicleGroup($group)) {
                     $previous = $person->group;

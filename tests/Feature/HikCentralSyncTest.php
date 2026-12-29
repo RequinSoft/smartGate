@@ -28,6 +28,7 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -36,6 +37,7 @@ use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use RuntimeException;
 use Spatie\Activitylog\Models\Activity;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class HikCentralSyncTest extends TestCase
@@ -416,6 +418,181 @@ class HikCentralSyncTest extends TestCase
             $this->assertArrayHasKey('number', $exception->errors());
         }
         $this->actingAs($admin)->get('/rfid-tags')->assertOk()->assertSee('Para vehículos');
+    }
+
+    public function test_company_group_mapping_reassigns_exact_members_and_clears_only_automatic_assignments(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $oldCompany = Company::create(['name' => 'Anterior', 'short_name' => 'ANT']);
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'EMP']);
+        $group = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '10', 'name' => 'Planta']);
+        $child = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '11', 'name' => 'Subgrupo', 'parent_id' => $group->id]);
+        $local = Group::create(['source' => 'local', 'external_id' => 999, 'name' => 'Local']);
+        $removed = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '12', 'name' => 'Eliminado', 'removed_at' => now()]);
+        $member = Person::create(['employee_number' => 'A', 'name' => 'Persona singular', 'hikcentral_id' => 'a', 'hikcentral_org_code' => '10', 'company_id' => $oldCompany->id]);
+        $subgroup = Person::create(['employee_number' => 'B', 'name' => 'Subgrupo', 'hikcentral_id' => 'b', 'hikcentral_org_code' => '11', 'company_id' => $oldCompany->id]);
+        $manual = Person::create(['employee_number' => 'C', 'name' => 'Manual', 'company_id' => $company->id]);
+
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'companies'])
+            ->call('editCompany', $company->id)->assertSee('Grupos de HikCentral')
+            ->set('companyHikcentralGroupIds', [(string) $local->id])->call('saveCompany')->assertHasErrors('companyHikcentralGroupIds.0')
+            ->set('companyHikcentralGroupIds', [(string) $removed->id])->call('saveCompany')->assertHasErrors('companyHikcentralGroupIds')
+            ->set('companyHikcentralGroupIds', [(string) $group->id])->call('saveCompany')->assertHasNoErrors();
+        $this->assertSame($company->id, $member->fresh()->company_id);
+        $this->assertTrue($member->fresh()->company_from_hikcentral);
+        $this->assertSame($oldCompany->id, $subgroup->fresh()->company_id);
+        $role = Role::findByName('Operador', 'web');
+        DB::table('company_role')->insert(['company_id' => $oldCompany->id, 'role_id' => $role->id]);
+        $operator = User::factory()->create()->assignRole($role);
+        $this->actingAs($operator)->get('/people')->assertOk()->assertDontSee('Persona singular');
+        DB::table('company_role')->where('company_id', $oldCompany->id)->where('role_id', $role->id)->delete();
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+        $this->get('/people')->assertOk()->assertSee('Persona singular');
+        $this->actingAs($admin);
+
+        $component->call('editCompany', $oldCompany->id)->set('companyHikcentralGroupIds', [(string) $group->id])
+            ->call('saveCompany')->assertHasErrors('companyHikcentralGroupIds.0')
+            ->call('editCompany', $company->id)->set('companyHikcentralGroupIds', [(string) $group->id, (string) $child->id])
+            ->call('saveCompany')->assertHasNoErrors();
+        $this->assertSame($company->id, $member->fresh()->company_id);
+        $this->assertSame($company->id, $subgroup->fresh()->company_id);
+        $component->call('editCompany', $company->id)->set('companyHikcentralGroupIds', [(string) $child->id])
+            ->call('saveCompany')->assertHasNoErrors();
+        $this->assertNull($member->fresh()->company_id);
+        $this->assertFalse($member->fresh()->company_from_hikcentral);
+        $this->assertSame($company->id, $subgroup->fresh()->company_id);
+        $this->assertSame($company->id, $manual->fresh()->company_id);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'people'])
+            ->call('editPerson', $subgroup->id)->assertSet('personCompanyManaged', true)
+            ->set('personCompanyId', (string) $oldCompany->id)->call('savePerson')->assertHasErrors('personCompanyId');
+        $component->call('editCompany', $company->id)->set('companyHikcentralGroupIds', [])
+            ->call('saveCompany')->assertHasNoErrors();
+        $this->assertNull($subgroup->fresh()->company_id);
+        $this->assertSame($company->id, $manual->fresh()->company_id);
+
+        $component->call('editCompany', $company->id)->set('companyHikcentralGroupIds', [(string) $child->id])
+            ->call('saveCompany')->assertHasNoErrors()->call('deleteCompany', $company->id);
+        $this->assertNull($subgroup->fresh()->company_id);
+        $this->assertFalse($subgroup->fresh()->company_from_hikcentral);
+    }
+
+    public function test_company_assignment_follows_hikcentral_person_and_group_syncs(): void
+    {
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        $groupA = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '10', 'name' => 'Alfa']);
+        $groupA2 = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '11', 'name' => 'Alfa 2']);
+        $groupB = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '20', 'name' => 'Beta']);
+        $local = Group::create(['source' => 'local', 'external_id' => 999, 'name' => 'Local']);
+        $alpha->hikcentralGroups()->attach([$groupA->id, $groupA2->id]);
+        $beta->hikcentralGroups()->attach($groupB);
+        $person = Person::create(['employee_number' => '001', 'name' => 'Persona', 'hikcentral_id' => 'id-001', 'group_id' => $local->id]);
+        $manual = Person::create(['employee_number' => '002', 'name' => 'Manual', 'hikcentral_id' => 'id-002', 'company_id' => $alpha->id]);
+        $row = ['personId' => 'id-001', 'personCode' => '001', 'personName' => 'Persona'];
+        Http::fake([
+            self::BASE.'/org/orgList' => $this->listing([
+                ['orgIndexCode' => '10', 'orgName' => 'Alfa', 'parentOrgIndexCode' => '0'],
+                ['orgIndexCode' => '11', 'orgName' => 'Alfa 2', 'parentOrgIndexCode' => '0'],
+                ['orgIndexCode' => '20', 'orgName' => 'Beta', 'parentOrgIndexCode' => '0'],
+            ]),
+            self::BASE.'/person/personList' => Http::sequence()
+                ->pushResponse($this->listing([array_merge($row, ['orgIndexCode' => '10'])]))
+                ->pushResponse($this->listing([array_merge($row, ['orgIndexCode' => '11'])]))
+                ->pushResponse($this->listing([array_merge($row, ['orgIndexCode' => '20'])]))
+                ->pushResponse($this->listing([$row]))
+                ->pushResponse($this->listing([
+                    array_merge($row, ['orgIndexCode' => 'unmapped']),
+                    ['personId' => 'id-002', 'personCode' => '002', 'personName' => 'Manual', 'orgIndexCode' => 'unmapped'],
+                ])),
+        ]);
+
+        app(SyncHikCentralDirectory::class)->groups();
+        $this->assertSame($alpha->id, $person->fresh()->company_id);
+        $this->assertSame($local->id, $person->fresh()->group_id);
+        app(ImportPeople::class)->run();
+        $this->assertSame($alpha->id, $person->fresh()->company_id);
+        $this->assertTrue($person->fresh()->company_from_hikcentral);
+        app(ImportPeople::class)->run();
+        $this->assertSame($beta->id, $person->fresh()->company_id);
+        app(ImportPeople::class)->run();
+        $this->assertSame($beta->id, $person->fresh()->company_id);
+        app(ImportPeople::class)->run();
+        $this->assertNull($person->fresh()->company_id);
+        $this->assertFalse($person->fresh()->company_from_hikcentral);
+        $this->assertSame($alpha->id, $manual->fresh()->company_id);
+    }
+
+    public function test_administrator_can_create_a_company_with_multiple_hikcentral_groups(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $first = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '10', 'name' => 'Planta']);
+        $second = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '20', 'name' => 'Oficina']);
+        $person = Person::create(['employee_number' => '001', 'name' => 'Persona', 'hikcentral_id' => 'id-001', 'hikcentral_org_code' => '20']);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'companies'])
+            ->call('createCompany')->set('name', 'Empresa')->set('companyShortName', 'EMP')
+            ->set('companyHikcentralGroupIds', [(string) $first->id, (string) $second->id])
+            ->call('saveCompany')->assertHasNoErrors()->assertSee('Planta')->assertSee('Oficina');
+
+        $company = Company::where('short_name', 'EMP')->sole();
+        $this->assertEqualsCanonicalizing([$first->id, $second->id], $company->hikcentralGroups()->pluck('groups.id')->all());
+        $this->assertSame($company->id, $person->fresh()->company_id);
+    }
+
+    public function test_company_group_selector_hides_configured_vehicle_and_inactive_groups_without_changing_existing_links(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'EMP']);
+        $vehicle = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '0', 'name' => 'Vehículos']);
+        $inactive = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '20', 'name' => 'Bajas']);
+        $child = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '21', 'name' => 'Subgrupo', 'parent_id' => $inactive->id]);
+        $other = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '30', 'name' => 'Personal']);
+        $company->hikcentralGroups()->attach([$vehicle->id, $other->id]);
+
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'companies'])
+            ->call('createCompany')
+            ->assertViewHas('companyHikcentralGroups', fn ($groups) => $groups->count() === 4);
+        Settings::put([
+            ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '0',
+            ApplyGroupStatus::HIKCENTRAL_SETTING => '20',
+        ]);
+        $component->call('$refresh')
+            ->assertViewHas('companyHikcentralGroups', fn ($groups) => $groups->modelKeys() === [$other->id, $child->id])
+            ->assertDontSeeHtml('wire:model="companyHikcentralGroupIds" value="'.$vehicle->id.'"')
+            ->assertDontSeeHtml('wire:model="companyHikcentralGroupIds" value="'.$inactive->id.'"')
+            ->assertSeeHtml('wire:model="companyHikcentralGroupIds" value="'.$child->id.'"')
+            ->call('editCompany', $company->id)
+            ->assertViewHas('companyHikcentralGroups', fn ($groups) => $groups->modelKeys() === [$other->id, $child->id])
+            ->set('name', 'Empresa editada')->call('saveCompany')->assertHasNoErrors();
+        $this->assertEqualsCanonicalizing([$vehicle->id, $other->id], $company->hikcentralGroups()->pluck('groups.id')->all());
+
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_SETTING => null]);
+        $component->call('createCompany')
+            ->assertViewHas('companyHikcentralGroups', fn ($groups) => $groups->modelKeys() === [$inactive->id, $other->id, $child->id]);
+        Settings::put([
+            ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => null,
+            ApplyGroupStatus::HIKCENTRAL_SETTING => '20',
+        ]);
+        $component->call('$refresh')
+            ->assertViewHas('companyHikcentralGroups', fn ($groups) => $groups->modelKeys() === [$other->id, $child->id, $vehicle->id]);
+    }
+
+    public function test_company_group_mapping_cannot_be_changed_by_a_non_admin(): void
+    {
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'EMP']);
+        $group = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '10', 'name' => 'Planta']);
+        $other = Group::create(['source' => 'hikcentral', 'hikcentral_index_code' => '11', 'name' => 'Otro']);
+        $company->hikcentralGroups()->attach($group);
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $operator = User::factory()->create()->assignRole('Operador')->givePermissionTo('companies.edit');
+
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'companies'])
+            ->call('editCompany', $company->id)->assertDontSee('Grupos de HikCentral (opcional)')
+            ->set('name', 'Empresa editada')->call('saveCompany')->assertHasNoErrors()
+            ->call('editCompany', $company->id)
+            ->set('companyHikcentralGroupIds', [(string) $other->id])->call('saveCompany')->assertForbidden();
+        $this->assertSame([$group->id], $company->hikcentralGroups()->pluck('groups.id')->all());
     }
 
     public function test_people_import_creates_vehicles_in_the_configured_group_and_subgroups_without_overwriting_local_data(): void
@@ -823,6 +1000,40 @@ class HikCentralSyncTest extends TestCase
         Http::assertNothingSent();
         $this->assertDatabaseCount('vehicles', 1);
         $this->assertNull(RfidTag::where('number', '000123')->sole()->hikcentralVehicle);
+    }
+
+    public function test_vehicle_rfid_selector_shows_and_updates_the_linked_hikcentral_record_name(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $group = Group::create(['name' => 'Vehículos', 'source' => 'hikcentral', 'hikcentral_index_code' => '77']);
+        Settings::put([ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING => '77']);
+        Person::create(['employee_number' => 'V-1', 'name' => 'Nombre local', 'hikcentral_id' => 'veh-1', 'group_id' => $group->id, 'active' => false]);
+        $existing = RfidTag::create(['number' => '000123']);
+        $manual = RfidTag::create(['number' => '000999']);
+        $row = ['personId' => 'veh-1', 'personCode' => 'V-1', 'orgIndexCode' => '77'];
+        Http::fake([
+            self::BASE.'/person/personList' => Http::sequence()
+                ->pushResponse($this->listing([array_merge($row, ['personName' => 'Unidad anterior'])]))
+                ->pushResponse($this->listing([array_merge($row, ['personName' => 'Unidad <nueva>'])]))
+                ->pushResponse($this->listing([$row])),
+            self::BASE.'/person/personCode/personInfo' => Http::response(['code' => '0', 'data' => [
+                'personCode' => 'V-1', 'personId' => 'veh-1', 'cards' => [['cardNo' => '000123'], ['cardNo' => '000124']],
+            ]]),
+        ]);
+
+        $sync = app(SyncHikCentralDirectory::class);
+        $sync->cards($admin);
+        $this->assertSame('Unidad anterior', $existing->fresh()->hikcentral_name);
+        $this->assertSame('Unidad anterior', RfidTag::where('number', '000124')->sole()->hikcentral_name);
+        $sync->cards($admin);
+        $sync->cards($admin);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('createVehicle')
+            ->assertSeeHtml('<option value="'.$existing->id.'">000123 · Unidad &lt;nueva&gt;</option>')
+            ->assertSeeHtml('<option value="'.$manual->id.'">000999</option>')
+            ->assertDontSee('Unidad anterior');
+        $this->assertSame('Unidad <nueva>', RfidTag::where('number', '000124')->sole()->hikcentral_name);
     }
 
     public function test_vehicle_export_cannot_select_an_rfid_from_another_company(): void

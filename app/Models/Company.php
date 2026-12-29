@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\Audit;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Company extends AuditedModel
@@ -21,6 +22,11 @@ class Company extends AuditedModel
     public function devices(): HasMany
     {
         return $this->hasMany(Device::class);
+    }
+
+    public function hikcentralGroups(): BelongsToMany
+    {
+        return $this->belongsToMany(Group::class, 'company_hikcentral_group');
     }
 
     /**

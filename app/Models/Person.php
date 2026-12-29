@@ -9,7 +9,7 @@ class Person extends AuditedModel
 {
     protected function casts(): array
     {
-        return ['active' => 'boolean'];
+        return ['active' => 'boolean', 'company_from_hikcentral' => 'boolean'];
     }
 
     public function group(): BelongsTo

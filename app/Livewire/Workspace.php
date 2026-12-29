@@ -23,6 +23,7 @@ use App\Services\ApplyGroupStatus;
 use App\Services\BackupArchives;
 use App\Services\ExportHikCentralVehicle;
 use App\Services\HikCentralClient;
+use App\Services\HikCentralCompanyAssignment;
 use App\Services\ImportInterfaceHDevice;
 use App\Services\MovementQuery;
 use App\Services\RfidService;
@@ -152,6 +153,8 @@ class Workspace extends Component
 
     public string $companyShortName = '';
 
+    public array $companyHikcentralGroupIds = [];
+
     public string $number = '';
 
     public string $department = '';
@@ -214,6 +217,9 @@ class Workspace extends Component
     public string $companyId = '';
 
     public string $personCompanyId = '';
+
+    #[Locked]
+    public bool $personCompanyManaged = false;
 
     public string $vehicleCompanyId = '';
 
@@ -513,7 +519,7 @@ class Workspace extends Component
 
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'companyShortName', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'companyHikcentralGroupIds', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'personCompanyManaged', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
     }
 
@@ -533,6 +539,8 @@ class Workspace extends Component
         $this->editingId = $company->id;
         $this->name = $company->name;
         $this->companyShortName = $company->short_name;
+        $this->companyHikcentralGroupIds = auth()->user()->hasRole('Administrador')
+            ? $company->hikcentralGroups()->pluck('groups.id')->map(fn ($id) => (string) $id)->all() : [];
         $this->location = $company->location ?? '';
         $this->showCompanyModal = true;
     }
@@ -549,14 +557,24 @@ class Workspace extends Component
         if ($this->editingId === null) {
             abort_unless(auth()->user()->hasRole('Administrador'), 403);
         }
+        abort_if(! auth()->user()->hasRole('Administrador') && $this->companyHikcentralGroupIds !== [], 403);
         $this->name = trim($this->name);
         $this->companyShortName = trim($this->companyShortName);
         $this->location = trim($this->location);
-        $values = $this->validate([
+        $rules = [
             'name' => 'required|string|max:255',
             'companyShortName' => 'required|string|max:255',
             'location' => 'nullable|string|max:'.GoogleMapsLocation::MAX_URL_LENGTH,
-        ], attributes: ['companyShortName' => 'nombre corto', 'location' => 'ubicación']);
+        ];
+        if (auth()->user()->hasRole('Administrador')) {
+            $rules['companyHikcentralGroupIds'] = ['array'];
+            $rules['companyHikcentralGroupIds.*'] = [
+                'integer', 'distinct',
+                Rule::exists('groups', 'id')->whereNotNull('hikcentral_index_code'),
+                Rule::unique('company_hikcentral_group', 'group_id')->ignore($this->editingId, 'company_id'),
+            ];
+        }
+        $values = $this->validate($rules, attributes: ['companyShortName' => 'nombre corto', 'location' => 'ubicación', 'companyHikcentralGroupIds.*' => 'grupo de HikCentral']);
 
         $location = $values['location'] ?? '';
         if ($location !== '' && GoogleMapsLocation::url($location) === null) {
@@ -569,11 +587,36 @@ class Workspace extends Component
             $company = $this->editingId === null
                 ? new Company
                 : app(CompanyAccess::class)->constrain(Company::lockForUpdate(), 'companies.id', auth()->user())->findOrFail($this->editingId);
+            $oldGroups = $company->exists ? $company->hikcentralGroups()->get() : collect();
+            $newGroups = auth()->user()->hasRole('Administrador')
+                ? Group::whereIn('id', $values['companyHikcentralGroupIds'])->orderBy('id')->lockForUpdate()->get() : $oldGroups;
+            if (auth()->user()->hasRole('Administrador') && DB::table('company_hikcentral_group')
+                ->whereIn('group_id', $newGroups->modelKeys())
+                ->when($company->exists, fn ($query) => $query->where('company_id', '!=', $company->id))
+                ->lockForUpdate()->first()) {
+                throw ValidationException::withMessages(['companyHikcentralGroupIds' => 'Un grupo seleccionado ya pertenece a otra empresa.']);
+            }
+            if ($newGroups->contains(fn (Group $group) => $group->removed_at !== null && ! $oldGroups->contains('id', $group->id))) {
+                throw ValidationException::withMessages(['companyHikcentralGroupIds' => 'Seleccione únicamente grupos de HikCentral vigentes.']);
+            }
             $company->fill([
                 'name' => $values['name'],
                 'short_name' => $values['companyShortName'],
                 'location' => $location === '' ? null : $location,
-            ])->save();
+            ]);
+            $company->save();
+            if (auth()->user()->hasRole('Administrador')) {
+                $changed = $company->hikcentralGroups()->sync($newGroups->modelKeys());
+                $assignments = app(HikCentralCompanyAssignment::class);
+                $oldGroups->whereIn('id', $changed['detached'])->each(fn (Group $group) => $assignments->reconcile($group->hikcentral_index_code));
+                $newGroups->whereIn('id', $changed['attached'])->each(fn (Group $group) => $assignments->reconcile($group->hikcentral_index_code));
+                if ($changed['attached'] !== [] || $changed['detached'] !== []) {
+                    Audit::record('hikcentral.company_groups.updated', $company, [
+                        'before' => ['group_ids' => $oldGroups->pluck('id')->all()],
+                        'after' => ['group_ids' => $newGroups->pluck('id')->all()],
+                    ]);
+                }
+            }
         });
 
         $this->closeCompanyModal();
@@ -584,8 +627,12 @@ class Workspace extends Component
     {
         Gate::authorize('companies.delete');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
-        DB::transaction(fn () => app(CompanyAccess::class)
-            ->constrain(Company::lockForUpdate(), 'companies.id', auth()->user())->findOrFail($id)->delete());
+        DB::transaction(function () use ($id): void {
+            $company = app(CompanyAccess::class)->constrain(Company::lockForUpdate(), 'companies.id', auth()->user())->findOrFail($id);
+            $groupCodes = $company->hikcentralGroups()->pluck('hikcentral_index_code');
+            $company->delete();
+            $groupCodes->each(fn ($code) => app(HikCentralCompanyAssignment::class)->reconcile($code));
+        });
         $this->resetPage();
         $this->notify('Empresa eliminada.');
     }
@@ -610,6 +657,7 @@ class Workspace extends Component
         $this->department = $person->department ?? '';
         $this->active = $person->active;
         $this->personCompanyId = (string) ($person->company_id ?? '');
+        $this->personCompanyManaged = $person->company_from_hikcentral;
         $this->showPersonModal = true;
     }
 
@@ -638,6 +686,11 @@ class Workspace extends Component
             $person = $this->editingId
                 ? app(CompanyAccess::class)->constrain(Person::lockForUpdate(), 'people.company_id', auth()->user())->findOrFail($this->editingId)
                 : new Person;
+            if ($person->exists && $person->company_from_hikcentral && (string) $person->company_id !== $this->personCompanyId) {
+                $this->addError('personCompanyId', 'La empresa se determina por el grupo de HikCentral.');
+
+                return;
+            }
             if (($person->exists ? $person->active : true) !== $this->active) {
                 Gate::authorize($this->active ? 'people.reactivate' : 'people.deactivate');
             }
@@ -1695,7 +1748,7 @@ class Workspace extends Component
                     'hikcentralRfidTag' => fn ($q) => $q->whereNull('removed_at'),
                 ])
                 ->where('active', $this->section === 'vehicles')->where('plate', 'like', '%'.$this->search.'%')->orderBy('plate')->paginate(20),
-            'companies' => $access->constrain(Company::query(), 'companies.id', $user)
+            'companies' => $access->constrain(Company::with('hikcentralGroups'), 'companies.id', $user)
                 ->when($this->search !== '', fn ($query) => $query->whereAny(['name', 'short_name', 'location'], 'like', '%'.$this->search.'%'))
                 ->orderBy('name')->orderBy('id')->paginate(20),
             'devices' => $access->constrain(Device::with('company')->withCount('readers'), 'devices.company_id', $user)->orderBy('name')->paginate(20),
@@ -1704,6 +1757,10 @@ class Workspace extends Component
                 ->where('name', 'like', '%'.$this->search.'%')->orderBy('name')->orderBy('id')->paginate(20),
             'rfid' => $access->constrainAssignments(RfidAssignment::with(['person', 'vehicle', 'tag']), $user)->latest('id')->paginate(20),
             'rfid-tags' => $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')
+                ->with([
+                    'activeAssignment.vehicle' => fn ($q) => $access->constrainVehicles($q->getQuery(), $user),
+                    'hikcentralVehicle' => fn ($q) => $access->constrainVehicles($q->getQuery(), $user),
+                ])
                 ->where('number', 'like', '%'.$this->search.'%')->latest('id')->paginate(20),
             'inactive-rfid' => $access->constrainRfidTags(RfidTag::query(), $user)->whereNotNull('removed_at')->with(['assignments' => fn ($q) => $q->with(['person', 'vehicle'])->latest('id')])
                 ->where('number', 'like', '%'.$this->search.'%')->latest('removed_at')->latest('id')->paginate(20),
@@ -1728,6 +1785,15 @@ class Workspace extends Component
                 : collect(),
             'summary' => $this->section === 'summary' ? $this->summary() : null,
             'companies' => in_array($this->section, ['devices', 'people', 'vehicles', 'rfid-tags', 'users']) ? $access->constrain(Company::query(), 'companies.id', $user)->orderBy('name')->get(['id', 'name', 'short_name']) : collect(),
+            'companyHikcentralGroups' => $this->section === 'companies' && $this->showCompanyModal && $user->hasRole('Administrador')
+                ? Group::whereNotNull('hikcentral_index_code')
+                    ->whereNotIn('hikcentral_index_code', array_filter([
+                        Settings::get(ApplyGroupStatus::HIKCENTRAL_SETTING),
+                        Settings::get(ApplyGroupStatus::HIKCENTRAL_VEHICLE_SETTING),
+                    ], fn ($code) => $code !== null && $code !== ''))
+                    ->where(fn ($query) => $query->whereNull('removed_at')
+                        ->orWhereIn('id', $this->companyHikcentralGroupIds))->orderBy('name')->orderBy('id')->get()
+                : collect(),
             'hikcentralSyncStatus' => $this->section === 'integrations' ? HikCentralSync::all()->keyBy('resource') : collect(),
             'hikcentralSyncHistory' => $this->section === 'logs-hikcentral' ? $this->hikcentralSyncHistory() : collect(),
             'inactiveSummary' => $this->section === 'inactive-summary' ? $this->inactiveSummary() : [],
@@ -1737,7 +1803,7 @@ class Workspace extends Component
                 ? $access->constrainRfidTags(RfidTag::query(), $user)->available()
                     ->when($this->vehicleOwnership === 'company' && $this->vehicleCompanyId !== '',
                         fn ($query) => $query->where(fn ($tags) => $tags->whereNull('company_id')->orWhere('company_id', $this->vehicleCompanyId)))
-                    ->orderBy('number')->get(['id', 'number'])
+                    ->orderBy('number')->get(['id', 'number', 'hikcentral_name'])
                 : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),
