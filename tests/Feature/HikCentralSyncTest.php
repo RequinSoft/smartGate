@@ -387,6 +387,9 @@ class HikCentralSyncTest extends TestCase
 
         HikCentralSync::query()->update(['enabled' => false]);
         HikCentralSync::findOrFail('cards')->update(['enabled' => true, 'configured_by' => $admin->id]);
+        // Tags created in SmartGate take their kind from the group of their HikCentral holder.
+        RfidTag::create(['number' => '7003']);
+        RfidTag::create(['number' => '8001', 'for_vehicles' => true]);
         Http::fake([
             self::BASE.'/person/personList' => $this->listing([
                 ['personId' => 'veh-1', 'personCode' => 'V-1', 'personName' => 'abc-123', 'orgIndexCode' => '77'],

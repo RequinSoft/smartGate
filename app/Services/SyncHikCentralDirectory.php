@@ -119,6 +119,7 @@ class SyncHikCentralDirectory
         $seen = [];
         $read = 0;
         $removedTags = RfidTag::whereNotNull('removed_at')->pluck('id', 'number')->all();
+        $hasVehicleGroup = $this->status->vehicleGroupIds() !== [];
         foreach ($this->linkedPeople() as [$person, $row]) {
             $vehicleEntry = $this->status->isInVehicleGroup($person->group);
             if ($person->employee_number !== ($row['personCode'] ?? null)) {
@@ -163,6 +164,10 @@ class SyncHikCentralDirectory
                     RfidTag::where('number', $number)->where(fn ($query) => $query
                         ->whereNull('hikcentral_name')->orWhere('hikcentral_name', '!=', $hikcentralName))
                         ->update(['hikcentral_name' => $hikcentralName]);
+                }
+                // Without a configured vehicle group there is no way to tell person cards apart.
+                if (! $vehicleEntry && $hasVehicleGroup) {
+                    RfidTag::where('number', $number)->where('for_vehicles', true)->first()?->update(['for_vehicles' => false]);
                 }
                 if ($readOnly) {
                     continue;
