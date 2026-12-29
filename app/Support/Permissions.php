@@ -17,9 +17,11 @@ class Permissions
 
     public const EXISTING = ['movements.view', 'reports.export', 'audit.view'];
 
+    public const CAMERAS = ['cameras.view', 'cameras.create', 'cameras.edit', 'cameras.deactivate', 'cameras.reactivate', 'cameras.delete'];
+
     public static function names(): array
     {
-        return array_values(array_unique([...self::EXISTING, ...array_merge(...array_values(self::LEGACY))]));
+        return array_values(array_unique([...self::EXISTING, ...array_merge(...array_values(self::LEGACY)), ...self::CAMERAS]));
     }
 
     public static function actionsForView(string $ability): array
@@ -38,7 +40,7 @@ class Permissions
     {
         return [
             'people' => 'Personal', 'vehicles' => 'Vehículos', 'rfid' => 'RFID y asignaciones',
-            'devices' => 'Dispositivos', 'groups' => 'Grupos', 'companies' => 'Empresas',
+            'devices' => 'Dispositivos', 'cameras' => 'Cámaras', 'groups' => 'Grupos', 'companies' => 'Empresas',
             'integrations' => 'HikCentral', 'settings' => 'Autorizaciones de configuración',
             'interfaceh' => 'API interfazH', 'users' => 'Usuarios', 'roles' => 'Roles',
             'backups' => 'Respaldos', 'smtp' => 'Correo SMTP', 'timezone' => 'Zona horaria',

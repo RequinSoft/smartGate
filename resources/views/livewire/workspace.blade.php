@@ -372,6 +372,8 @@
                 @empty<tr><td colspan="8" class="empty">Registre sus puntos de acceso.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
+    @elseif($section === 'cameras')
+        <livewire:camera-manager />
     @elseif(in_array($section, ['groups', 'inactive-groups']))
         <section class="card">
             <x-input label="Buscar grupo" wire:model.live.debounce.400ms="search" />
@@ -590,9 +592,9 @@
                 <div class="actions"><button>Consultar</button>@can('reports.export')<a class="button secondary" href="{{ route('reports.movements', $appliedFilters) }}">Exportar CSV</a>@endcan</div>
             </form>
             <p class="muted small">Se muestran eventos de acceso, incluidos intentos rechazados. El tipo mayor:menor es el código original, no una confirmación de paso físico. El sentido corresponde a la configuración del punto; un RFID no identificado no se atribuye al propietario actual.</p>
-            <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Vehículo</th><th>RFID</th><th>Equipo / ubicación</th><th>Sentido</th><th>Tipo</th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="movement-{{ $row->id }}"><td>{{ \App\Support\Settings::local($row->occurred_at) }}</td><td>{{ $row->person?->name ?? 'Sin identificar' }}<br><small>{{ $row->employee_number }}</small></td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ $row->card_number ?? '—' }}</td><td>{{ $row->device->name }}<br><small>{{ $row->location }}@if($row->reader) · {{ $row->reader->label() }}@endif</small></td><td>{{ ['entry' => 'Entrada', 'exit' => 'Salida', 'unknown' => 'No determinado'][$row->direction] }}</td><td>{{ \App\Support\HikCentralEventTypes::label($row->event_type) ?? $row->event_type }}@if(\App\Support\HikCentralEventTypes::label($row->event_type))<br><small>{{ $row->event_type }}</small>@endif</td></tr>
-                @empty<tr><td colspan="7" class="empty">No hay movimientos para los filtros seleccionados.</td></tr>@endforelse
+            <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Vehículo</th><th>RFID</th><th>Equipo / ubicación</th><th>Sentido</th><th>Tipo</th><th>Fotografía</th></tr></thead><tbody>
+                @forelse($rows as $row)<tr wire:key="movement-{{ $row->id }}"><td>{{ \App\Support\Settings::local($row->occurred_at) }}</td><td>{{ $row->person?->name ?? 'Sin identificar' }}<br><small>{{ $row->employee_number }}</small></td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ $row->card_number ?? '—' }}</td><td>{{ $row->device->name }}<br><small>{{ $row->location }}@if($row->reader) · {{ $row->reader->label() }}@endif</small></td><td>{{ ['entry' => 'Entrada', 'exit' => 'Salida', 'unknown' => 'No determinado'][$row->direction] }}</td><td>{{ \App\Support\HikCentralEventTypes::label($row->event_type) ?? $row->event_type }}@if(\App\Support\HikCentralEventTypes::label($row->event_type))<br><small>{{ $row->event_type }}</small>@endif</td><td><x-event-photos :movement="$row" /></td></tr>
+                @empty<tr><td colspan="8" class="empty">No hay movimientos para los filtros seleccionados.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @endif
@@ -632,15 +634,21 @@
             @endif
         </section>
     @elseif($section === 'users' && $showRoleEditor)
-        <form wire:submit="saveRole" wire:key="role-editor-{{ $editingRoleId }}" wire:keydown.escape.window="closeRoleEditor" x-data x-init="window.scrollTo(0, 0)">
+        <form wire:submit="saveRole" wire:key="role-editor-{{ $editingRoleId ?? 'new' }}" wire:keydown.escape.window="closeRoleEditor" x-data x-init="window.scrollTo(0, 0)">
             <section class="card">
                 <div class="toolbar">
                     <div>
-                        <h2>Permisos y empresas: {{ $roles->firstWhere('id', $editingRoleId)?->name }}</h2>
+                        <h2>{{ $editingRoleId ? 'Permisos y empresas: '.$roles->firstWhere('id', $editingRoleId)?->name : 'Nuevo rol' }}</h2>
                         <p class="muted small">Cada acción permite consultar su módulo. La configuración de HikCentral requiere tanto «Configurar HikCentral» como «Autorizar configuración de HikCentral».</p>
                     </div>
                     <button type="button" class="secondary" wire:click="closeRoleEditor">← Volver a usuarios y roles</button>
                 </div>
+                @if(!$editingRoleId)
+                    <div class="form-grid">
+                        <x-input label="Nombre del rol" wire:model="roleName" required maxlength="50" />
+                    </div>
+                    @error('roleName')<div role="alert" class="alert error">{{ $message }}</div>@enderror
+                @endif
                 <h3>Permisos por módulo</h3>
                 <div class="permission-grid">
                     @foreach($permissions->groupBy(fn ($permission) => explode('.', $permission->name)[0]) as $module => $modulePermissions)
@@ -664,7 +672,7 @@
                 </div>
             </section>
             <div class="save-bar">
-                <button wire:loading.attr="disabled">Guardar permisos y empresas</button>
+                <button wire:loading.attr="disabled">{{ $editingRoleId ? 'Guardar permisos y empresas' : 'Crear rol' }}</button>
                 <button type="button" class="secondary" wire:click="closeRoleEditor">Cancelar</button>
             </div>
         </form>
@@ -692,7 +700,10 @@
         @endcan
         @can('roles.view')
         <section class="card">
-            <h3>Permisos y empresas por rol</h3>
+            <div class="toolbar">
+                <h3>Permisos y empresas por rol</h3>
+                @if(auth()->user()->hasRole('Administrador') && auth()->user()->can('roles.edit'))<button type="button" wire:click="createRole">+ Nuevo rol</button>@endif
+            </div>
             <div class="table-wrap"><table><thead><tr><th>Rol</th><th>Permisos</th><th>Empresas con acceso</th><th></th></tr></thead><tbody>
                 @foreach($roles as $item)
                     @php($assignedCompanies = $roleCompanyNames->get($item->id, collect()))

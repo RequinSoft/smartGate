@@ -4,7 +4,7 @@ Aplicación Laravel 13, Livewire 4 y MySQL/MariaDB para administrar RFID y consu
 
 ## Funciones
 
-- Autenticación sin registro público, limitación de intentos y usuarios con roles Administrador, Operador y Auditor. Un administrador puede editar los permisos y las empresas de cada rol.
+- Autenticación sin registro público, limitación de intentos y usuarios con roles Administrador, Operador y Auditor. Un administrador puede crear roles nuevos (**Usuarios y roles › + Nuevo rol**) y editar los permisos y las empresas de cada rol.
 - Personal local e importación paginada desde HikCentral Professional 3.0.0.
 - **Administrativos > Empresas** permite consultar, crear, editar y eliminar empresas con permisos separados. Las altas y bajas siguen reservadas a Administrador. Los cambios se consultan en **Auditorías > Empresas**.
 - Las personas y las tarjetas RFID sin asignar se registran con una empresa; los vehículos de empresa tienen una empresa directa. Los vehículos personales heredan la empresa de la persona en su asignación RFID vigente. Cada rol ve únicamente las empresas asignadas; un rol sin empresas no ve datos de empresa y Administrador conserva acceso total. La configuración global, las integraciones, sus logs y los respaldos son exclusivos de Administrador.
@@ -177,6 +177,14 @@ El menú **Panel** agrupa los tableros. **Resumen** muestra personas activas, ve
 Si un mismo tag se lee varias veces en el mismo acceso y no pasan más de 10 segundos entre lecturas consecutivas, el panel muestra una sola fila. El primer lector con sentido conocido y acceso válido indica «Entró» o «Salió». Si las primeras lecturas válidas de sentidos opuestos tienen la misma hora, el sentido queda «No determinado». Las lecturas sin tag no se agrupan. **Ver lecturas** muestra solo la secuencia de lecturas cercanas que forma ese paso, incluso si una lectura no tiene titular identificado. Esta regla resume lo que detectaron los lectores; no confirma por sí sola el paso físico ni cambia los registros originales.
 
 Para vehículos, la primera lectura inicia una ventana fija de 180 segundos: las lecturas del mismo tag y vehículo en el mismo acceso o pareja de lectores dentro de esa ventana cuentan como un paso. En una pareja, el primer lector indica el sentido; si no está determinado, no se infiere del segundo. Las lecturas originales permanecen disponibles en **Ver lecturas**. Configurar o cambiar una pareja también modifica cómo se resumen los eventos históricos.
+
+### Cámaras y fotografías de los eventos
+
+En **Administrativos › Cámaras** se registran cámaras Axis (`/axis-cgi/jpg/image.cgi`) o Hikvision (`/ISAPI/Streaming/channels/{canal}01/picture`) con autenticación digest, y cada una se liga a una o varias puertas. Se aceptan certificados autofirmados en las cámaras. **Probar** toma una imagen en ese momento.
+
+Los eventos sincronizados pueden llegar tarde, por lo que la foto se toma con el aviso en tiempo real de HikCentral. Un administrador debe capturar la dirección con la que HikCentral llega a SmartGate (no `localhost`; el host virtual del servidor web debe responder en esa dirección) y usar **Activar avisos en HikCentral**. SmartGate suscribe los **Tipos de evento a leer** con `eventService/v1/eventSubscriptionByEventTypes` hacia una URL secreta `/api/hikcentral/events/{token}`. HikCentral mantiene un destino por credencial de API: activar los avisos reemplaza el de otro sistema que use la misma Key para esos eventos. Vuelva a activarlos si cambia los tipos de evento o la dirección.
+
+La fotografía se guarda en el almacenamiento privado y se une al movimiento cuando la sincronización de **Eventos** lo registra. Se muestra en los tableros de eventos, en **Ver lecturas** y en Movimientos. No hay foto si el aviso no llega, llega más de 30 segundos después de la lectura (revise la hora de los equipos) o la cámara falla. Las fotos se conservan siempre y se incluyen en los respaldos: vigile el espacio en disco.
 
 ### Dispositivos de HikCentral
 

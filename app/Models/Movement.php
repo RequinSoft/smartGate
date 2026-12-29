@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Support\HikCentralEventTypes;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Movement extends Model
 {
@@ -35,6 +36,11 @@ class Movement extends Model
     public function reader(): BelongsTo
     {
         return $this->belongsTo(DeviceReader::class, 'device_reader_id');
+    }
+
+    public function snapshots(): HasMany
+    {
+        return $this->hasMany(EventSnapshot::class)->orderBy('id');
     }
 
     /**

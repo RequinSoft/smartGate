@@ -24,7 +24,7 @@ use RuntimeException;
 
 class SyncHikCentralDirectory
 {
-    public function __construct(private HikCentralClient $client, private RfidService $rfid, private ApplyGroupStatus $status, private DeviceReaders $readers, private ImportHikCentralVehicle $vehicles, private HikCentralCompanyAssignment $companies) {}
+    public function __construct(private HikCentralClient $client, private RfidService $rfid, private ApplyGroupStatus $status, private DeviceReaders $readers, private ImportHikCentralVehicle $vehicles, private HikCentralCompanyAssignment $companies, private EventSnapshots $snapshots) {}
 
     public function groups(): array
     {
@@ -477,7 +477,7 @@ class SyncHikCentralDirectory
         $reader = $this->readers->seen($device, $row['readerIndexCode'] ?? null, $time,
             is_string($row['readerName'] ?? null) ? $row['readerName'] : null, $row['doorIndexCode'], $row['doorName'] ?? null);
 
-        return Movement::firstOrCreate([
+        $movement = Movement::firstOrCreate([
             'device_id' => $device->id,
             // HikCentral reports eventId -1, so identify events by their content.
             'external_id' => 'hikcentral:'.hash('sha256', implode('|', [
@@ -496,7 +496,12 @@ class SyncHikCentralDirectory
             'occurred_at' => $time,
             'received_at' => now(),
             'payload' => $row,
-        ])->wasRecentlyCreated;
+        ]);
+        if ($movement->wasRecentlyCreated) {
+            $this->snapshots->attach($movement);
+        }
+
+        return $movement->wasRecentlyCreated;
     }
 
     private function linkedPeople(): iterable

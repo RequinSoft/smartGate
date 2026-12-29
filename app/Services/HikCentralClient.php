@@ -61,6 +61,12 @@ class HikCentralClient
         return $data;
     }
 
+    /** For operations that answer without data. */
+    public function command(string $path, array $body): void
+    {
+        $this->responseData($this->request($path, $body));
+    }
+
     public function createPerson(array $body): string
     {
         $userId = trim((string) (Settings::hikcentral()['user_id'] ?? ''));

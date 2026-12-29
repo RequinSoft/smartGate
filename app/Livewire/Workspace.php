@@ -79,6 +79,7 @@ class Workspace extends Component
         'rfid' => ['Asignaciones RFID', 'rfid.view'],
         'companies' => ['Empresas', 'companies.view'],
         'devices' => ['Dispositivos', 'devices.view'],
+        'cameras' => ['Cámaras', 'cameras.view'],
         'groups' => ['Grupos', 'groups.view'],
         'integrations' => ['HikCentral', 'integrations.view'],
         'interfaceh' => ['API interfazH', 'interfaceh.view'],
@@ -104,7 +105,7 @@ class Workspace extends Component
     public const MENU_GROUPS = [
         'Panel' => ['summary', 'people-events', 'vehicle-events'],
         'Operativos' => ['people', 'vehicles', 'rfid-tags', 'rfid', 'movements'],
-        'Administrativos' => ['companies', 'devices', 'groups', 'users'],
+        'Administrativos' => ['companies', 'devices', 'cameras', 'groups', 'users'],
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
         'Logs' => ['logs-hikcentral'],
         'Auditorías' => ['audit', 'audit-logins', 'audit-people', 'audit-vehicles', 'audit-companies', 'audit-devices', 'audit-groups', 'audit-rfid-tags', 'audit-rfid', 'audit-users', 'audit-roles'],
@@ -126,6 +127,7 @@ class Workspace extends Component
         'rfid-tags' => 'M3 5h18v14H3zM6 9h5m-5 4h3m6-4a4 4 0 0 1 0 6m3-8a7 7 0 0 1 0 10',
         'companies' => 'M3 21h18M5 21V3h10v18m0-12h4v12M9 7h2m-2 4h2m-2 4h2',
         'devices' => 'M4 4h16v13H4zM8 21h8m-4-4v4m-5-13h8m-8 4h5',
+        'cameras' => 'M3 7h4l2-3h6l2 3h4v13H3zm9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
         'groups' => 'M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4',
         'movements' => 'M4 19V5m0 14h16M7 15l4-4 3 2 5-6m-3 0h3v3',
         'integrations' => 'M8 7H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3m8-12h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3M8 12h8m-5-3 3 3-3 3',
@@ -237,6 +239,8 @@ class Workspace extends Component
     public string $role = 'Operador';
 
     public ?int $editingRoleId = null;
+
+    public string $roleName = '';
 
     public array $rolePermissions = [];
 
@@ -1608,6 +1612,14 @@ class Workspace extends Component
         return $query->whereIn('id', $allowedRoleIds)->whereNotIn('id', $unallowedRoleIds)->get();
     }
 
+    public function createRole(): void
+    {
+        Gate::authorize('roles.edit');
+        abort_unless(auth()->user()->hasRole('Administrador'), 403);
+        $this->closeRoleEditor();
+        $this->showRoleEditor = true;
+    }
+
     public function editRole(int $id): void
     {
         Gate::authorize('roles.edit');
@@ -1625,22 +1637,26 @@ class Workspace extends Component
     {
         Gate::authorize('roles.edit');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
+        $creating = $this->editingRoleId === null;
+        $this->roleName = trim($this->roleName);
         $this->validate([
-            'editingRoleId' => ['required', 'integer', Rule::exists('roles', 'id')->where('guard_name', 'web')],
+            'roleName' => $creating ? ['required', 'string', 'max:50', Rule::unique('roles', 'name')->where('guard_name', 'web')] : [],
+            'editingRoleId' => ['nullable', 'integer', Rule::exists('roles', 'id')->where('guard_name', 'web')],
             'rolePermissions' => 'array',
             'rolePermissions.*' => ['string', 'distinct', Rule::exists('permissions', 'name')->where('guard_name', 'web')],
             'roleCompanyIds' => 'array',
             'roleCompanyIds.*' => ['integer', 'distinct', 'exists:companies,id'],
-        ]);
-        $role = Role::with('permissions')->findOrFail($this->editingRoleId);
-        abort_if($role->name === 'Administrador', 403);
-        $before = [
+        ], attributes: ['roleName' => 'nombre del rol']);
+        $role = $creating ? null : Role::with('permissions')->findOrFail($this->editingRoleId);
+        abort_if($role?->name === 'Administrador', 403);
+        $before = $creating ? null : [
             'permissions' => $role->permissions->pluck('name')->all(),
             'companies' => DB::table('company_role')->where('role_id', $role->id)->pluck('company_id')->map(fn ($id) => (int) $id)->all(),
         ];
         $companyIds = array_map('intval', $this->roleCompanyIds);
 
-        DB::transaction(function () use ($role, $companyIds, $before): void {
+        DB::transaction(function () use ($role, $companyIds, $before, $creating): void {
+            $role ??= Role::create(['name' => $this->roleName, 'guard_name' => 'web']);
             $role->syncPermissions($this->rolePermissions);
             DB::table('company_role')->where('role_id', $role->id)->delete();
             if ($companyIds !== []) {
@@ -1649,20 +1665,21 @@ class Workspace extends Component
                     'company_id' => $companyId,
                 ], $companyIds));
             }
-            Audit::record('updated', $role, [
+            Audit::record($creating ? 'created' : 'updated', $role, [
                 'before' => $before,
-                'after' => ['permissions' => $this->rolePermissions, 'companies' => $companyIds],
+                'after' => ['name' => $role->name, 'permissions' => $this->rolePermissions, 'companies' => $companyIds],
             ]);
         });
 
         $this->closeRoleEditor();
-        $this->notify('Permisos y empresas del rol guardados.');
+        $this->notify($creating ? 'Rol creado.' : 'Permisos y empresas del rol guardados.');
     }
 
     public function closeRoleEditor(): void
     {
         $this->showRoleEditor = false;
         $this->editingRoleId = null;
+        $this->roleName = '';
         $this->rolePermissions = [];
         $this->roleCompanyIds = [];
         $this->resetValidation();

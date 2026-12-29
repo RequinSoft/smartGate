@@ -16,6 +16,7 @@ return [
         'devices_path' => '/api/resource/v1/acsDevice/acsDeviceList',
         'doors_path' => '/api/resource/v1/acsDoor/acsDoorList',
         'events_path' => '/api/acs/v1/door/events',
+        'event_subscribe_path' => '/api/eventService/v1/eventSubscriptionByEventTypes',
     ],
     'device_ca_bundle' => env('HIKVISION_CA_BUNDLE'),
     'events_path' => '/ISAPI/AccessControl/AcsEvent?format=json',

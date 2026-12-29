@@ -255,6 +255,23 @@ class AccessTest extends TestCase
         $this->get('/audit-users')->assertOk()->assertSee('Solo cambia el nombre');
     }
 
+    public function test_only_admins_can_create_roles_with_a_unique_name(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'users'])
+            ->call('createRole')
+            ->set('roleName', 'Operador')->call('saveRole')->assertHasErrors('roleName')
+            ->set('roleName', ' Vigilante ')->set('rolePermissions', ['movements.view'])
+            ->call('saveRole')->assertHasNoErrors()->assertSet('showRoleEditor', false);
+
+        $this->assertTrue(Role::findByName('Vigilante', 'web')->hasPermissionTo('movements.view'));
+
+        $editor = User::factory()->create()->givePermissionTo('roles.edit', 'roles.view');
+        Livewire::actingAs($editor)->test(Workspace::class, ['section' => 'users'])
+            ->call('createRole')->assertForbidden();
+    }
+
     public function test_admin_can_edit_role_permissions_and_company_data_is_isolated(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');

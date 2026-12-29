@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BackupController;
+use App\Http\Controllers\CameraPreviewController;
+use App\Http\Controllers\EventSnapshotController;
 use App\Http\Controllers\PersonPhotoController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\VehiclePhotoController;
@@ -24,6 +26,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/backups/{backup}/restore', [BackupController::class, 'restore'])->name('backups.restore');
     Route::get('/vehicles/{vehicle}/photo', VehiclePhotoController::class)->name('vehicles.photo');
     Route::get('/people/{person}/photo', PersonPhotoController::class)->name('people.photo');
+    Route::get('/cameras/{camera}/preview', CameraPreviewController::class)->whereNumber('camera')->name('cameras.preview');
+    Route::get('/snapshots/{snapshot}', EventSnapshotController::class)->name('snapshots.show');
     foreach (Workspace::SECTIONS as $section => $definition) {
         Route::get('/'.$section, Workspace::class)->defaults('section', $section)->name($section);
     }

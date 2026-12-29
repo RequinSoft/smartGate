@@ -1,6 +1,6 @@
 <div class="table-wrap" wire:poll.30s>
     <table>
-        <thead><tr><th>Fecha y hora</th><th>{{ $showVehicles ? 'Vehículo' : 'Persona' }}</th><th>{{ $showVehicles ? 'Tag' : 'Credencial' }}</th><th>Movimiento</th><th>Punto de acceso</th><th>Historial</th></tr></thead>
+        <thead><tr><th>Fecha y hora</th><th>{{ $showVehicles ? 'Vehículo' : 'Persona' }}</th><th>{{ $showVehicles ? 'Tag' : 'Credencial' }}</th><th>Movimiento</th><th>Punto de acceso</th><th>Fotografía</th><th>Historial</th></tr></thead>
         <tbody>
             @forelse($recentPassages as ['movement' => $movement, 'label' => $passage])
                 <tr wire:key="recent-event-{{ $movement->id }}">
@@ -14,10 +14,11 @@
                     <td>{{ $movement->card_number ?? ($showVehicles ? '—' : 'Sin tarjeta') }}</td>
                     <td><span @class(['badge', 'badge-entry' => in_array($passage, ['Entró', 'Entrada']), 'badge-exit' => in_array($passage, ['Salió', 'Salida']), 'badge-denied' => str_contains($passage, 'denegad')])>{{ $passage }}</span>@if(blank($movement->card_number) && ($label = \App\Support\HikCentralEventTypes::label($movement->event_type)))<br><small>{{ $label }}</small>@endif</td>
                     <td>{{ $movement->device->name }}<br><small>{{ filled($movement->card_number) && $passage === 'Sentido no determinado' ? ($movement->reader?->door_name ?: $movement->location) : ($movement->reader?->label() ?? $movement->location) }}</small></td>
+                    <td><x-event-photos :movement="$movement" /></td>
                     <td>@if(filled($movement->card_number))<button type="button" class="secondary" wire:click="showReadings({{ $movement->id }})" aria-label="Ver lecturas del tag {{ $movement->card_number }}">Ver lecturas</button>@else—@endif</td>
                 </tr>
             @empty
-                <tr><td colspan="6" class="empty">{{ $showVehicles ? 'Aún no hay movimientos de vehículos.' : 'Aún no hay movimientos de personas.' }}</td></tr>
+                <tr><td colspan="7" class="empty">{{ $showVehicles ? 'Aún no hay movimientos de vehículos.' : 'Aún no hay movimientos de personas.' }}</td></tr>
             @endforelse
         </tbody>
     </table>
@@ -32,16 +33,17 @@
                     <p class="muted small">{{ $showVehicles ? 'Lecturas del mismo tag y vehículo en el mismo acceso o pareja de lectores durante los 180 segundos contados desde la primera lectura.' : 'Lecturas del mismo tag, persona y acceso dentro de la secuencia que se resumió como un solo paso.' }}</p>
                     <div class="table-wrap">
                         <table>
-                            <thead><tr><th>Fecha y hora</th><th>Punto de acceso</th><th>Lectura</th></tr></thead>
+                            <thead><tr><th>Fecha y hora</th><th>Punto de acceso</th><th>Lectura</th><th>Fotografía</th></tr></thead>
                             <tbody>
                                 @forelse($readings as $reading)
                                     <tr wire:key="tag-reading-{{ $reading->id }}">
                                         <td>{{ \App\Support\Settings::local($reading->occurred_at) }}</td>
                                         <td>{{ $reading->device->name }}<br><small>{{ $reading->reader?->label() ?? $reading->location }}</small></td>
                                         <td>{{ $reading->passage() }}<br><small>{{ \App\Support\HikCentralEventTypes::label($reading->event_type) ?? $reading->event_type }}</small></td>
+                                        <td><x-event-photos :movement="$reading" /></td>
                                     </tr>
                                 @empty
-                                    <tr><td colspan="3" class="empty">No hay lecturas para este tag.</td></tr>
+                                    <tr><td colspan="4" class="empty">No hay lecturas para este tag.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

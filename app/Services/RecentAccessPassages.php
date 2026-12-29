@@ -47,6 +47,7 @@ class RecentAccessPassages
         $result = array_map(fn (array $burst) => $this->passage($burst), $passages);
         $companyIds = auth()->check() ? app(CompanyAccess::class)->companyIds(auth()->user()) : null;
         (new Collection(array_column($result, 'movement')))->loadMissing([
+            'snapshots',
             'vehicle.assignments' => fn ($query) => $query->whereNull('revoked_at')->whereNotNull('person_id')
                 ->whereHas('person', fn ($people) => $people->when($companyIds !== null, fn ($q) => $q->whereIn('people.company_id', $companyIds)))
                 ->with('person')->orderBy('id'),
@@ -65,7 +66,7 @@ class RecentAccessPassages
         $window = $this->windowSeconds($showVehicles);
         $subject = $showVehicles ? 'vehicle_id' : 'person_id';
         $key = $this->tagAtAccessPoint($selected, $showVehicles);
-        $readings = Movement::with(['device', 'reader'])
+        $readings = Movement::with(['device', 'reader', 'snapshots'])
             ->where('card_number', $selected->card_number)
             ->where('device_id', $selected->device_id)
             ->where($subject, $selected->{$subject})
