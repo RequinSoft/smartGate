@@ -17,6 +17,8 @@ use App\Services\RfidService;
 use App\Support\Audit;
 use App\Support\Permissions;
 use Database\Seeders\RoleSeeder;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -58,12 +60,14 @@ class AccessTest extends TestCase
         $admin = User::factory()->create()->assignRole('Administrador');
         $content = $this->actingAs($admin)->get('/vehicle-events')->assertOk()->getContent();
 
-        $this->assertSame(3, substr_count($content, 'wire:navigate'));
+        $this->assertSame(3, substr_count($content, ' wire:navigate '));
+        $document = new DOMDocument;
+        @$document->loadHTML($content);
+        $xpath = new DOMXPath($document);
         foreach (['summary', 'people-events', 'vehicle-events'] as $section) {
-            $this->assertMatchesRegularExpression(
-                '~<a href="'.preg_quote(route($section), '~').'" wire:navigate class="[^"]*"[^>]*>~',
-                $content,
-            );
+            $link = $xpath->query('//nav//a[@href="'.route($section).'"]')->item(0);
+            $this->assertNotNull($link);
+            $this->assertTrue($link->hasAttribute('wire:navigate'));
         }
     }
 
@@ -456,7 +460,7 @@ class AccessTest extends TestCase
     public function test_devices_belong_to_a_company_and_summary_counts_todays_events_per_company(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');
-        $this->assertSame(['summary', 'people-events', 'vehicle-events'], Workspace::menuGroupsFor($admin)['Panel']);
+        $this->assertSame(['summary', 'areas', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'], Workspace::menuGroupsFor($admin)['Panel']);
         $devices = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
             ->set('name', 'Manual')->set('model', 'DS-K1T341CMFW')->set('baseUrl', 'https://192.0.2.10')
             ->set('username', 'u')->set('password', 'p')->set('location', 'Norte')->call('saveDevice')->assertHasNoErrors();

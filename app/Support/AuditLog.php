@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\Area;
+use App\Models\AreaReaderAssignment;
 use App\Models\Company;
 use App\Models\Device;
 use App\Models\DeviceReader;
@@ -21,7 +23,7 @@ class AuditLog
     private const CATALOGS = [
         'audit-people' => Person::class,
         'audit-vehicles' => Vehicle::class,
-        'audit-devices' => [Device::class, DeviceReader::class],
+        'audit-devices' => [Device::class, DeviceReader::class, AreaReaderAssignment::class],
         'audit-companies' => Company::class,
         'audit-groups' => Group::class,
         'audit-rfid-tags' => RfidTag::class,
@@ -112,17 +114,21 @@ class AuditLog
         $assignmentIds = app(CompanyAccess::class)->constrainAssignments(RfidAssignment::query(), $user)->select('rfid_assignments.id');
         $tagIds = app(CompanyAccess::class)->constrainRfidTags(RfidTag::query(), $user)->select('rfid_tags.id');
         $deviceReaderIds = DeviceReader::whereHas('device', fn (Builder $devices) => $devices->whereIn('devices.company_id', $companyIds))->select('device_readers.id');
+        $areaIds = Area::whereIn('company_id', $companyIds)->select('areas.id');
+        $readerAssignmentIds = AreaReaderAssignment::whereIn('area_id', $areaIds)->select('area_reader_assignments.id');
         $roleIds = Role::query()->whereIn('id', $allowedRoleIds)->whereNotIn('id', $unallowedRoleIds)->select('roles.id');
 
         if ($section === 'audit') {
             return $query->where(function (Builder $activities) use (
-                $peopleIds, $vehicleIds, $deviceIds, $companyIdsQuery, $groupIds, $assignmentIds, $tagIds, $deviceReaderIds, $userIds, $roleIds
+                $peopleIds, $vehicleIds, $deviceIds, $companyIdsQuery, $groupIds, $assignmentIds, $tagIds, $deviceReaderIds, $areaIds, $readerAssignmentIds, $userIds, $roleIds
             ): void {
                 foreach ([
                     [Person::class, $peopleIds],
                     [Vehicle::class, $vehicleIds],
                     [Device::class, $deviceIds],
                     [DeviceReader::class, $deviceReaderIds],
+                    [Area::class, $areaIds],
+                    [AreaReaderAssignment::class, $readerAssignmentIds],
                     [Company::class, $companyIdsQuery],
                     [Group::class, $groupIds],
                     [RfidAssignment::class, $assignmentIds],
@@ -152,9 +158,10 @@ class AuditLog
         return match ($section) {
             'audit-people' => $query->whereIn('subject_id', $peopleIds),
             'audit-vehicles' => $query->whereIn('subject_id', $vehicleIds),
-            'audit-devices' => $query->where(function (Builder $subjects) use ($deviceIds, $deviceReaderIds): void {
+            'audit-devices' => $query->where(function (Builder $subjects) use ($deviceIds, $deviceReaderIds, $readerAssignmentIds): void {
                 $subjects->where(fn (Builder $devices) => $devices->where('subject_type', (new Device)->getMorphClass())->whereIn('subject_id', $deviceIds))
-                    ->orWhere(fn (Builder $readers) => $readers->where('subject_type', (new DeviceReader)->getMorphClass())->whereIn('subject_id', $deviceReaderIds));
+                    ->orWhere(fn (Builder $readers) => $readers->where('subject_type', (new DeviceReader)->getMorphClass())->whereIn('subject_id', $deviceReaderIds))
+                    ->orWhere(fn (Builder $assignments) => $assignments->where('subject_type', (new AreaReaderAssignment)->getMorphClass())->whereIn('subject_id', $readerAssignmentIds));
             }),
             'audit-companies' => $query->whereIn('subject_id', $companyIdsQuery),
             'audit-groups' => $query->whereIn('subject_id', $groupIds),

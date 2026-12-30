@@ -14,6 +14,14 @@ class Device extends AuditedModel
     {
         parent::booted();
 
+        static::updating(function (Device $device): void {
+            if ($device->isDirty('company_id')) {
+                AreaReaderAssignment::whereNull('ended_at')
+                    ->whereIn('device_reader_id', $device->readers()->select('id'))
+                    ->get()->each->update(['ended_at' => now()]);
+            }
+        });
+
         static::deleted(fn (Device $device) => Audit::record('deleted', $device, [
             'before' => $device->attributesToArray(),
         ]));

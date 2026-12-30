@@ -67,6 +67,7 @@ class Workspace extends Component
 
     public const SECTIONS = [
         'summary' => ['Resumen', 'movements.view'],
+        'areas' => ['Áreas', ['movements.view', 'devices.edit']],
         'people-events' => ['Eventos de personas', 'movements.view'],
         'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
         'people' => ['Personal', 'people.view'],
@@ -90,6 +91,8 @@ class Workspace extends Component
         'integrations' => ['HikCentral', 'integrations.view'],
         'interfaceh' => ['API interfazH', 'interfaceh.view'],
         'movements' => ['Movimientos y reportes', 'movements.view'],
+        'movements-people' => ['Recorrido de personas', 'movements.view'],
+        'movements-vehicles' => ['Recorrido de vehículos', 'movements.view'],
         'audit' => ['Todas las operaciones', 'audit.view'],
         'audit-logins' => ['Inicios de sesión', 'audit.view'],
         'audit-people' => ['Personas', 'audit.view'],
@@ -109,8 +112,8 @@ class Workspace extends Component
     ];
 
     public const MENU_GROUPS = [
-        'Panel' => ['summary', 'people-events', 'vehicle-events'],
-        'Operativos' => ['people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned', 'rfid', 'movements'],
+        'Panel' => ['summary', 'areas', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'],
+        'Operativos' => ['people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned', 'rfid'],
         'Administrativos' => ['companies', 'devices', 'cameras', 'groups', 'users'],
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
         'Logs' => ['logs-hikcentral'],
@@ -120,6 +123,7 @@ class Workspace extends Component
 
     public const MENU_ICONS = [
         'summary' => 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
+        'areas' => 'M3 3h18v18H3zM3 10h10V3m0 7v11m0-5h8',
         'people-events' => 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M3 15h3m12 0h3',
         'vehicle-events' => 'M5 13h14l-2-5H7l-2 5Zm0 0v4h14v-4M7 17v2m10-2v2M2 10h3m14 0h3',
         'people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.5a4 4 0 0 1 0 7.75M20 21v-2a4 4 0 0 0-3-3.87',
@@ -1708,7 +1712,23 @@ class Workspace extends Component
     public function applyFilters(): void
     {
         Gate::authorize('movements.view');
-        $this->appliedFilters = MovementQuery::filters($this->filters());
+        $filters = $this->filters();
+        if ($this->section === 'movements-people') {
+            $filters['vehicle'] = $filters['card'] = '';
+            $this->validate(['person' => 'required|integer']);
+        } elseif ($this->section === 'movements-vehicles') {
+            $filters['person'] = $filters['card'] = '';
+            $this->validate(['vehicle' => 'required|integer']);
+        }
+        $filters = MovementQuery::filters($filters);
+        $access = app(CompanyAccess::class);
+        if ($this->section === 'movements-people' && ! $access->constrain(Person::query(), 'people.company_id', auth()->user())->whereKey($filters['person'])->exists()) {
+            throw ValidationException::withMessages(['person' => 'No tiene acceso a la persona seleccionada.']);
+        }
+        if ($this->section === 'movements-vehicles' && ! $access->constrainVehicles(Vehicle::query(), auth()->user())->whereKey($filters['vehicle'])->exists()) {
+            throw ValidationException::withMessages(['vehicle' => 'No tiene acceso al vehículo seleccionado.']);
+        }
+        $this->appliedFilters = $filters;
         $this->resetPage();
     }
 
@@ -1822,6 +1842,8 @@ class Workspace extends Component
                 ->where('number', 'like', '%'.$this->search.'%')->latest('removed_at')->latest('id')->paginate(20),
             'users' => $this->usersVisibleTo($user)->with('roles')->orderBy('name')->paginate(20),
             'movements' => MovementQuery::build($this->appliedFilters, $user)->paginate(25),
+            'movements-people', 'movements-vehicles' => filled($this->appliedFilters[$this->section === 'movements-people' ? 'person' : 'vehicle'] ?? null)
+                ? MovementQuery::build($this->appliedFilters, $user)->paginate(25) : null,
             default => $isAudit ? AuditLog::query($this->section, $user)->paginate(30) : null,
         };
 
@@ -1866,14 +1888,14 @@ class Workspace extends Component
             'assignmentPeople' => $this->section === 'rfid' && $this->showAssignmentModal
                 ? $access->constrain(Person::query(), 'people.company_id', $user)->where('active', true)
                     ->where('name', 'like', '%'.$this->personSearch.'%')->orderBy('name')->get() : collect(),
-            'people' => $this->section === 'movements' ? $access->constrain(Person::query(), 'people.company_id', $user)->orderBy('name')->get() : collect(),
-            'vehicles' => in_array($this->section, ['rfid', 'movements'])
+            'people' => in_array($this->section, ['movements', 'movements-people']) ? $access->constrain(Person::query(), 'people.company_id', $user)->orderBy('name')->get() : collect(),
+            'vehicles' => in_array($this->section, ['rfid', 'movements', 'movements-vehicles'])
                 ? $access->constrainVehicles(Vehicle::query(), $user)
                     ->when($this->section === 'rfid', fn ($q) => $q->where('active', true)
                         ->whereDoesntHave('assignments', fn ($q) => $q->whereNull('revoked_at'))
                         ->whereDoesntHave('hikcentralRfidTag', fn ($q) => $q->whereNull('removed_at')))
                     ->orderBy('plate')->get() : collect(),
-            'devices' => in_array($this->section, ['rfid', 'movements']) ? $access->constrain(Device::query(), 'devices.company_id', $user)->orderBy('name')->get() : collect(),
+            'devices' => in_array($this->section, ['rfid', 'movements', 'movements-people', 'movements-vehicles']) ? $access->constrain(Device::query(), 'devices.company_id', $user)->orderBy('name')->get() : collect(),
             'provisionings' => $this->section === 'rfid' ? Provisioning::with(['device', 'assignment.tag'])
                 ->whereHas('assignment', fn ($query) => $access->constrainAssignments($query, $user))
                 ->whereHas('device', fn ($query) => $access->constrain($query, 'devices.company_id', $user))

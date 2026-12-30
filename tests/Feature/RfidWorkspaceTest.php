@@ -50,7 +50,7 @@ class RfidWorkspaceTest extends TestCase
         }
 
         $auditor = User::factory()->create()->assignRole('Auditor');
-        $this->actingAs($auditor)->get('/audit')->assertOk()->assertDontSee('nav-submenu', false);
+        $this->actingAs($auditor)->get('/audit')->assertOk()->assertDontSee('href="'.route('vehicles').'"', false);
     }
 
     public function test_rfid_views_group_current_assignments_and_unassigned_tags(): void
@@ -161,7 +161,7 @@ class RfidWorkspaceTest extends TestCase
         $operator = User::factory()->create()->assignRole('Operador');
         $company = Company::create(['name' => 'Empresa RFID', 'short_name' => 'RF']);
         DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
-        $this->assertSame(['summary', 'people-events', 'vehicle-events'], Workspace::menuGroupsFor($operator)['Panel']);
+        $this->assertSame(['summary', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'], Workspace::menuGroupsFor($operator)['Panel']);
         $this->assertNotContains('vehicle-events', Workspace::menuGroupsFor($operator)['Operativos']);
         $this->assertContains('rfid-tags', Workspace::menuGroupsFor($operator)['Operativos']);
         $this->assertContains('rfid', Workspace::menuGroupsFor($operator)['Operativos']);

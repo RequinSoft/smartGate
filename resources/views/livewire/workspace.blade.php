@@ -11,7 +11,9 @@
     @endif
     <div wire:loading class="alert">Procesando solicitud…</div>
 
-    @if($section === 'inactive-summary')
+    @if($section === 'areas')
+        <livewire:area-manager />
+    @elseif($section === 'inactive-summary')
         <div class="stats">
             @isset($inactiveSummary['rfid'])
                 <section class="card"><span>RFID inactivos</span><strong>{{ $inactiveSummary['rfid']['total'] }}</strong>
@@ -575,7 +577,7 @@
                 </tbody></table></div>
             </section>
         </div>
-    @elseif(in_array($section, ['movements', 'people-events', 'vehicle-events']))
+    @elseif(in_array($section, ['movements', 'movements-people', 'movements-vehicles', 'people-events', 'vehicle-events']))
         @if($section === 'vehicle-events')
             <section class="card">
                 <h2>Entradas y salidas con tag</h2>
@@ -589,25 +591,34 @@
                 <livewire:recent-events-table :show-vehicles="false" />
             </section>
         @endif
-        @if($section === 'movements')
+        @if(in_array($section, ['movements', 'movements-people', 'movements-vehicles']))
         <section class="card">
-            <h2>Seguimiento por persona, RFID y vehículo</h2>
+            <h2>{{ match($section) { 'movements-people' => 'Buscar recorrido de persona', 'movements-vehicles' => 'Buscar recorrido de vehículo', default => 'Seguimiento por persona, RFID y vehículo' } }}</h2>
             <form wire:submit="applyFilters">
                 <div class="form-grid">
                     <x-input label="Desde" type="date" wire:model="from" required />
                     <x-input label="Hasta (inclusive)" type="date" wire:model="to" required />
-                    <x-select label="Persona" wire:model="person"><option value="">Todas</option>@foreach($people as $item)<option value="{{ $item->id }}">{{ $item->employee_number }} · {{ $item->name }}</option>@endforeach</x-select>
-                    <x-select label="Vehículo" wire:model="vehicle"><option value="">Todos</option>@foreach($vehicles as $item)<option value="{{ $item->id }}">{{ $item->plate }}</option>@endforeach</x-select>
+                    @if($section !== 'movements-vehicles')
+                        <x-select label="Persona" wire:model="person" :required="$section === 'movements-people'"><option value="">{{ $section === 'movements' ? 'Todas' : 'Seleccionar…' }}</option>@foreach($people as $item)<option value="{{ $item->id }}">{{ $item->employee_number }} · {{ $item->name }}</option>@endforeach</x-select>
+                    @endif
+                    @if($section !== 'movements-people')
+                        <x-select label="Vehículo" wire:model="vehicle" :required="$section === 'movements-vehicles'"><option value="">{{ $section === 'movements' ? 'Todos' : 'Seleccionar…' }}</option>@foreach($vehicles as $item)<option value="{{ $item->id }}">{{ $item->plate }}</option>@endforeach</x-select>
+                    @endif
                     <x-select label="Dispositivo" wire:model="device"><option value="">Todos</option>@foreach($devices as $item)<option value="{{ $item->id }}">{{ $item->name }}</option>@endforeach</x-select>
-                    <x-input label="RFID exacto" wire:model="card" maxlength="32" />
+                    @if($section === 'movements')<x-input label="RFID exacto" wire:model="card" maxlength="32" />@endif
                 </div>
-                <div class="actions"><button>Consultar</button>@can('reports.export')<a class="button secondary" href="{{ route('reports.movements', $appliedFilters) }}">Exportar CSV</a>@endcan</div>
+                <div class="actions"><button>Consultar</button>@if($rows !== null) @can('reports.export')<a class="button secondary" href="{{ route('reports.movements', $appliedFilters) }}">Exportar CSV</a>@endcan @endif</div>
             </form>
             <p class="muted small">Se muestran eventos de acceso, incluidos intentos rechazados. El tipo mayor:menor es el código original, no una confirmación de paso físico. El sentido corresponde a la configuración del punto; un RFID no identificado no se atribuye al propietario actual.</p>
+            @if($section !== 'movements')<p class="muted small">El recorrido incluye los movimientos históricos vinculados a la selección, aunque haya utilizado diferentes RFID. Solo se muestran puntos de acceso autorizados.</p>@endif
+            @if($rows !== null)
             <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Vehículo</th><th>RFID</th><th>Equipo / ubicación</th><th>Sentido</th><th>Tipo</th><th>Fotografía</th></tr></thead><tbody>
                 @forelse($rows as $row)<tr wire:key="movement-{{ $row->id }}"><td>{{ \App\Support\Settings::local($row->occurred_at) }}</td><td>{{ $row->person?->name ?? 'Sin identificar' }}<br><small>{{ $row->employee_number }}</small></td><td>{{ $row->vehicle?->plate ?? '—' }}</td><td>{{ $row->card_number ?? '—' }}</td><td>{{ $row->device->name }}<br><small>{{ $row->location }}@if($row->reader) · {{ $row->reader->label() }}@endif</small></td><td>{{ ['entry' => 'Entrada', 'exit' => 'Salida', 'unknown' => 'No determinado'][$row->direction] }}</td><td>{{ \App\Support\HikCentralEventTypes::label($row->event_type) ?? $row->event_type }}@if(\App\Support\HikCentralEventTypes::label($row->event_type))<br><small>{{ $row->event_type }}</small>@endif</td><td><x-event-photos :movement="$row" /></td></tr>
                 @empty<tr><td colspan="8" class="empty">No hay movimientos para los filtros seleccionados.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
+            @else
+                <p class="muted">Seleccione {{ $section === 'movements-people' ? 'una persona' : 'un vehículo' }} y pulse Consultar.</p>
+            @endif
         </section>
         @endif
     @elseif($isAudit)

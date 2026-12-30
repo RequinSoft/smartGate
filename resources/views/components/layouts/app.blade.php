@@ -38,9 +38,10 @@
                             @php($submenus = [
                                 'vehicles' => ['vehicles' => 'Todos los vehículos', 'personal-vehicles' => 'Personales', 'company-vehicles' => 'De la empresa'],
                                 'rfid-tags' => ['rfid-tags' => 'Todos los RFID', 'rfid-tags-people' => 'Personas', 'rfid-tags-vehicles' => 'Vehículos', 'rfid-tags-unassigned' => 'Sin asignar'],
+                                'movements' => ['movements' => 'Todos los movimientos', 'movements-people' => 'Buscar personas', 'movements-vehicles' => 'Buscar vehículos'],
                             ])
                             @foreach($sections as $key)
-                                @if(in_array($key, ['personal-vehicles', 'company-vehicles', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned'], true))
+                                @if(in_array($key, ['personal-vehicles', 'company-vehicles', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned', 'movements-people', 'movements-vehicles'], true))
                                     @continue
                                 @endif
                                 @if(isset($submenus[$key]))

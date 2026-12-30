@@ -17,6 +17,23 @@ class RecentAccessPassages
     public const VEHICLE_WINDOW_SECONDS = 180;
 
     /**
+     * @param  Collection<int, Movement>  $readings
+     * @return list<array{movement: Movement, label: string}>
+     */
+    public function forAreaReadings(Collection $readings, bool $showVehicles): array
+    {
+        $readings = $readings->filter(fn (Movement $movement) => $showVehicles
+            ? $movement->vehicle_id !== null
+            : $movement->person_id !== null && $movement->vehicle_id === null)->values();
+
+        if ($showVehicles) {
+            return array_map(fn (array $burst) => $this->passage($burst), $this->groupReadings($readings->all(), true));
+        }
+
+        return $this->peoplePassages([$readings->sortByDesc(fn (Movement $movement) => [$movement->occurred_at->getTimestamp(), $movement->id])->values()], null);
+    }
+
+    /**
      * @return list<array{movement: Movement, label: string}>
      */
     public function forPanel(bool $showVehicles): array
