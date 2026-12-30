@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Movement;
 use App\Support\CompanyAccess;
 use App\Support\HikCentralEventTypes;
+use Carbon\CarbonImmutable;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -57,6 +58,49 @@ class RecentAccessPassages
     }
 
     /**
+     * @return array<int, array{people: array{entry: int, exit: int}, vehicles: array{entry: int, exit: int}}>
+     */
+    public function countsForDay(CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $counts = [];
+        foreach (['people' => false, 'vehicles' => true] as $type => $showVehicles) {
+            $batches = $this->dayReadingBatches($showVehicles, $start, $end);
+            if ($showVehicles) {
+                $readings = [];
+                foreach ($batches as $batch) {
+                    array_push($readings, ...$batch->all());
+                }
+                $passages = array_map(fn (array $burst) => $this->passage($burst), $this->groupReadings($readings, true));
+            } else {
+                $passages = $this->peoplePassages($batches, null);
+            }
+
+            foreach ($passages as $passage) {
+                $movement = $passage['movement'];
+                if ($movement->occurred_at->lt($start) || $movement->occurred_at->gte($end)) {
+                    continue;
+                }
+                $direction = match ($passage['label']) {
+                    'Entró' => 'entry',
+                    'Salió' => 'exit',
+                    default => null,
+                };
+                if ($direction === null) {
+                    continue;
+                }
+                $companyId = $movement->device->company_id ?? 0;
+                $counts[$companyId] ??= [
+                    'people' => ['entry' => 0, 'exit' => 0],
+                    'vehicles' => ['entry' => 0, 'exit' => 0],
+                ];
+                $counts[$companyId][$type][$direction]++;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
      * Return only the consecutive readings in the passage containing the selected dashboard row.
      *
      * @return Collection<int, Movement>
@@ -98,11 +142,12 @@ class RecentAccessPassages
     /**
      * @return Generator<int, Collection<int, Movement>>
      */
-    private function readingBatches(bool $showVehicles): Generator
+    private function readingBatches(bool $showVehicles, ?CarbonImmutable $end = null): Generator
     {
-        $query = Movement::with(['vehicle', 'person', 'device', 'reader'])
+        $query = Movement::with($end === null ? ['vehicle', 'person', 'device', 'reader'] : ['device', 'reader'])
             ->whereNotNull($showVehicles ? 'vehicle_id' : 'person_id')
             ->when(! $showVehicles, fn (Builder $query) => $query->whereNull('vehicle_id'))
+            ->when($end !== null, fn (Builder $query) => $query->where('occurred_at', '<', $end))
             ->latest('occurred_at')->latest('id')->limit(100);
         if (auth()->check()) {
             app(CompanyAccess::class)->constrainMovements($query, auth()->user());
@@ -120,18 +165,48 @@ class RecentAccessPassages
     }
 
     /**
+     * @return Generator<int, Collection<int, Movement>>
+     */
+    private function dayReadingBatches(bool $showVehicles, CarbonImmutable $start, CarbonImmutable $end): Generator
+    {
+        $lastTime = null;
+        $window = $this->windowSeconds($showVehicles);
+        foreach ($this->readingBatches($showVehicles, $end) as $batch) {
+            $included = new Collection;
+            foreach ($batch as $movement) {
+                $time = $movement->occurred_at->getTimestamp();
+                if ($lastTime === null && $time < $start->getTimestamp()) {
+                    return;
+                }
+                if ($time < $start->getTimestamp() && $lastTime !== null && $lastTime - $time > $window) {
+                    if ($included->isNotEmpty()) {
+                        yield $included;
+                    }
+
+                    return;
+                }
+                $included->push($movement);
+                $lastTime = $time;
+            }
+            if ($included->isNotEmpty()) {
+                yield $included;
+            }
+        }
+    }
+
+    /**
      * People readings retain the existing consecutive-gap grouping behavior.
      *
      * @return list<array{movement: Movement, label: string}>
      */
-    private function peoplePassages(): array
+    private function peoplePassages(?iterable $batches = null, ?int $limit = 20): array
     {
         $window = self::PEOPLE_WINDOW_SECONDS;
         $bursts = $active = [];
-        foreach ($this->readingBatches(false) as $batch) {
+        foreach ($batches ?? $this->readingBatches(false) as $batch) {
             foreach ($batch as $movement) {
                 $time = $movement->occurred_at->getTimestamp();
-                $atLimit = count($bursts) === 20;
+                $atLimit = $limit !== null && count($bursts) === $limit;
                 if ($atLimit && $time < min(array_column($bursts, 'start')) - $window) {
                     break 2;
                 }

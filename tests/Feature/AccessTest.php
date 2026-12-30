@@ -304,6 +304,10 @@ class AccessTest extends TestCase
         $this->actingAs($operator)->get('/people')->assertOk()->assertSee('Ana Alfa')->assertDontSee('Bea Beta');
         $this->get('/vehicles')->assertOk()->assertSee('ALFA-1')->assertSee('PERSONAL-ALFA')
             ->assertDontSee('BETA-1')->assertDontSee('PERSONAL-BETA');
+        $this->get('/personal-vehicles')->assertOk()->assertSee('PERSONAL-ALFA')
+            ->assertDontSee('PERSONAL-BETA')->assertDontSee('ALFA-1');
+        $this->get('/company-vehicles')->assertOk()->assertSee('ALFA-1')
+            ->assertDontSee('BETA-1')->assertDontSee('PERSONAL-ALFA');
         $this->get('/devices')->assertOk()->assertSee('Acceso Alfa')->assertDontSee('Acceso Beta');
         $this->get('/companies')->assertOk()->assertSee('Empresa Alfa')->assertDontSee('Empresa Beta');
     }
@@ -475,21 +479,22 @@ class AccessTest extends TestCase
         $this->assertSame($alpha->id, $manual->fresh()->company_id);
 
         $this->travelTo('2026-12-14 15:00:00');
-        $row = ['external_id' => 'x', 'event_type' => '1', 'direction' => 'entry', 'location' => 'Caseta', 'received_at' => now(), 'payload' => []];
-        Movement::create(['device_id' => $manual->id, 'occurred_at' => now(), 'external_id' => 'a'] + $row);
-        Movement::create(['device_id' => $first->fresh()->device_id, 'occurred_at' => now()->subHour(), 'external_id' => 'b'] + $row);
-        Movement::create(['device_id' => $second->fresh()->device_id, 'occurred_at' => now()->startOfDay()->subSecond(), 'external_id' => 'c'] + $row);
-        Person::create(['employee_number' => '1', 'name' => 'Activa']);
+        $person = Person::create(['employee_number' => '1', 'name' => 'Activa']);
         Person::create(['employee_number' => '2', 'name' => 'Baja', 'active' => false]);
-        Vehicle::create(['plate' => 'A-1', 'description' => 'Uno', 'ownership' => 'company', 'company_id' => $alpha->id]);
+        $vehicle = Vehicle::create(['plate' => 'A-1', 'description' => 'Uno', 'ownership' => 'company', 'company_id' => $alpha->id]);
+        $row = ['external_id' => 'x', 'event_type' => '5:1', 'direction' => 'entry', 'location' => 'Caseta', 'received_at' => now(), 'payload' => []];
+        Movement::create(['device_id' => $manual->id, 'occurred_at' => now(), 'external_id' => 'a', 'person_id' => $person->id, 'card_number' => '100'] + $row);
+        Movement::create(['device_id' => $first->fresh()->device_id, 'occurred_at' => now()->subHour(), 'external_id' => 'b', 'vehicle_id' => $vehicle->id, 'card_number' => '200'] + $row);
+        Movement::create(['device_id' => $second->fresh()->device_id, 'occurred_at' => now()->startOfDay()->subSecond(), 'external_id' => 'c'] + $row);
+        $alphaEvents = ['people' => ['entry' => 1, 'exit' => 0], 'vehicles' => ['entry' => 1, 'exit' => 0]];
+        $emptyEvents = ['people' => ['entry' => 0, 'exit' => 0], 'vehicles' => ['entry' => 0, 'exit' => 0]];
 
         Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'summary'])
-            ->assertViewHas('summary', fn (array $summary) => $summary['active_people'] === 1 && $summary['active_vehicles'] === 1
-                && $summary['events_today'] === 2 && $summary['date'] === '2026-12-14'
-                && array_column($summary['companies'], 'events', 'name') === ['Alpha' => 2, 'Beta' => 0]
+            ->assertViewHas('summary', fn (array $summary) => $summary['events_today'] === $alphaEvents && $summary['date'] === '2026-12-14'
+                && array_column($summary['companies'], 'events', 'name') === ['Alpha' => $alphaEvents, 'Beta' => $emptyEvents]
                 && array_column($summary['companies'], 'devices', 'name') === ['Alpha' => 2, 'Beta' => 1])
-            ->assertSeeInOrder(['Personas activas', 'Vehículos activos', 'Eventos registrados hoy', 'Alpha', 'Beta']);
-        $this->actingAs($admin)->get('/summary')->assertOk()->assertSee('Eventos del día por empresa');
+            ->assertSeeInOrder(['Entradas de personas hoy', 'Alpha', 'Beta']);
+        $this->actingAs($admin)->get('/summary')->assertOk()->assertSee('Pasos del día por empresa');
     }
 
     public function test_company_can_be_assigned_to_an_imported_device_without_isapi_configuration(): void
@@ -551,21 +556,52 @@ class AccessTest extends TestCase
         $this->assertNull($vehicle->photo_path);
         $this->assertSame('Toyota · Hilux · SR · Blanco', $vehicle->description);
         $this->assertSame('personal', $vehicle->ownership);
+        $this->assertNull($vehicle->economic_number);
+        $this->assertNull($vehicle->year);
         $component->call('editVehicle', $vehicle->id)->assertSet('showVehicleModal', true)->assertSet('plate', 'ABC-123')->assertSet('vehicleOwnership', 'personal')
             ->set('vehicleOwnership', 'invalid')->call('saveVehicle')->assertHasErrors(['vehicleOwnership'])
             ->set('vehicleOwnership', 'company')
             ->set('vehicleCompanyId', (string) $company->id)
+            ->set('vehicleYear', '999')->call('saveVehicle')->assertHasErrors(['vehicleYear'])
+            ->set('vehicleEconomicNumber', '  00042  ')->set('vehicleYear', '2024')
             ->set('vehicleColor', 'Gris')->set('vehiclePhoto', UploadedFile::fake()->image('vehicle.jpg'))
-            ->call('saveVehicle')->assertSet('showVehicleModal', false);
+            ->call('saveVehicle')->assertHasNoErrors()->assertSet('showVehicleModal', false)
+            ->assertSeeHtml('<td>00042</td>')->assertSeeHtml('<td>2024</td>');
         $vehicle->refresh();
         $this->assertSame('Gris', $vehicle->color);
         $this->assertSame('company', $vehicle->ownership);
+        $this->assertSame('00042', $vehicle->economic_number);
+        $this->assertEquals(2024, $vehicle->year);
         $this->assertNotNull($vehicle->photo_path);
         Storage::disk('local')->assertExists($vehicle->photo_path);
+        $component->call('editVehicle', $vehicle->id)
+            ->assertSet('vehicleEconomicNumber', '00042')->assertSet('vehicleYear', '2024')
+            ->set('vehicleEconomicNumber', '')->set('vehicleYear', '')->call('saveVehicle')->assertHasNoErrors();
+        $this->assertNull($vehicle->fresh()->economic_number);
+        $this->assertNull($vehicle->fresh()->year);
         $component->call('createVehicle')->call('closeVehicleModal')->assertSet('showVehicleModal', false)->assertSet('plate', '');
         $this->actingAs($admin)->get(route('vehicles.photo', $vehicle))->assertOk()->assertHeader('content-type', 'image/jpeg');
         $auditor = User::factory()->create()->assignRole('Auditor');
         $this->actingAs($auditor)->get(route('vehicles.photo', $vehicle))->assertForbidden();
+    }
+
+    public function test_vehicle_optional_details_are_saved_on_creation_from_a_filtered_list(): void
+    {
+        $this->mock(ExportHikCentralVehicle::class)->shouldReceive('create')->once()->andReturn('remote-vehicle');
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa de vehículos', 'short_name' => 'EV']);
+        $tag = RfidTag::create(['number' => '000123', 'company_id' => $company->id]);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'company-vehicles'])
+            ->call('createVehicle')
+            ->assertViewHas('vehicleRfidTags', fn ($tags) => $tags->contains($tag))
+            ->set('plate', 'EMP-123')->set('vehicleBrand', 'Ford')->set('vehicleModel', 'F150')
+            ->set('vehicleVersion', 'XL')->set('vehicleColor', 'Blanco')->set('vehicleOwnership', 'company')
+            ->set('vehicleCompanyId', (string) $company->id)->set('vehicleRfidId', (string) $tag->id)
+            ->set('vehicleEconomicNumber', 'A-001')->set('vehicleYear', '2025')
+            ->call('saveVehicle')->assertHasNoErrors()->assertSeeHtml('<td>A-001</td>')->assertSeeHtml('<td>2025</td>');
+
+        $this->assertDatabaseHas('vehicles', ['plate' => 'EMP-123', 'economic_number' => 'A-001', 'year' => 2025]);
     }
 
     private function assignRoleToCompany(string $roleName, Company $company): void

@@ -26,6 +26,7 @@ use App\Services\HikCentralClient;
 use App\Services\HikCentralCompanyAssignment;
 use App\Services\ImportInterfaceHDevice;
 use App\Services\MovementQuery;
+use App\Services\RecentAccessPassages;
 use App\Services\RfidService;
 use App\Support\Audit;
 use App\Support\AuditLog;
@@ -70,12 +71,17 @@ class Workspace extends Component
         'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
         'people' => ['Personal', 'people.view'],
         'vehicles' => ['Vehículos', 'vehicles.view'],
+        'personal-vehicles' => ['Vehículos personales', 'vehicles.view'],
+        'company-vehicles' => ['Vehículos de la empresa', 'vehicles.view'],
         'inactive-summary' => ['Resumen de inactivos', ['people.view', 'vehicles.view', 'rfid.view', 'groups.view']],
         'inactive-people' => ['Personal inactivo', 'people.view'],
         'inactive-vehicles' => ['Vehículos inactivos', 'vehicles.view'],
         'inactive-rfid' => ['RFID inactivos', 'rfid.view'],
         'inactive-groups' => ['Grupos inactivos', 'groups.view'],
         'rfid-tags' => ['RFID', 'rfid.view'],
+        'rfid-tags-people' => ['RFID de personas', 'rfid.view'],
+        'rfid-tags-vehicles' => ['RFID de vehículos', 'rfid.view'],
+        'rfid-tags-unassigned' => ['RFID sin asignar', 'rfid.view'],
         'rfid' => ['Asignaciones RFID', 'rfid.view'],
         'companies' => ['Empresas', 'companies.view'],
         'devices' => ['Dispositivos', 'devices.view'],
@@ -104,7 +110,7 @@ class Workspace extends Component
 
     public const MENU_GROUPS = [
         'Panel' => ['summary', 'people-events', 'vehicle-events'],
-        'Operativos' => ['people', 'vehicles', 'rfid-tags', 'rfid', 'movements'],
+        'Operativos' => ['people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned', 'rfid', 'movements'],
         'Administrativos' => ['companies', 'devices', 'cameras', 'groups', 'users'],
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
         'Logs' => ['logs-hikcentral'],
@@ -118,6 +124,8 @@ class Workspace extends Component
         'vehicle-events' => 'M5 13h14l-2-5H7l-2 5Zm0 0v4h14v-4M7 17v2m10-2v2M2 10h3m14 0h3',
         'people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.5a4 4 0 0 1 0 7.75M20 21v-2a4 4 0 0 0-3-3.87',
         'vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M6 13v-2m12 2v-2',
+        'personal-vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M6 13v-2m12 2v-2',
+        'company-vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M6 13v-2m12 2v-2',
         'inactive-summary' => 'M4 20V10m6 10V4m6 16v-7m4 7H2',
         'inactive-people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-6 4 4m0-4-4 4',
         'inactive-vehicles' => 'M3 13h18l-2-6H5l-2 6Zm0 0v5h18v-5M6 18v2m12-2v2M9 10h6',
@@ -182,6 +190,10 @@ class Workspace extends Component
     public string $vehicleVersion = '';
 
     public string $vehicleColor = '';
+
+    public string $vehicleEconomicNumber = '';
+
+    public string $vehicleYear = '';
 
     public string $vehicleOwnership = '';
 
@@ -523,7 +535,7 @@ class Workspace extends Component
 
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'companyShortName', 'companyHikcentralGroupIds', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'personCompanyManaged', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'companyHikcentralGroupIds', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleEconomicNumber', 'vehicleYear', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'personCompanyManaged', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
     }
 
@@ -757,6 +769,8 @@ class Workspace extends Component
         $this->vehicleModel = $vehicle->model ?? '';
         $this->vehicleVersion = $vehicle->version ?? '';
         $this->vehicleColor = $vehicle->color ?? '';
+        $this->vehicleEconomicNumber = $vehicle->economic_number ?? '';
+        $this->vehicleYear = (string) ($vehicle->year ?? '');
         $this->vehicleOwnership = $vehicle->ownership ?? '';
         $this->currentVehicleRfidNumber = $vehicle->hikcentralRfidTag?->number ?? '';
         $this->vehicleCompanyId = (string) ($vehicle->company_id ?? '');
@@ -843,12 +857,16 @@ class Workspace extends Component
         Gate::authorize($this->editingId === null ? 'vehicles.create' : 'vehicles.edit');
         $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
         $this->plate = mb_strtoupper(trim($this->plate));
+        $this->vehicleEconomicNumber = trim($this->vehicleEconomicNumber);
+        $this->vehicleYear = trim($this->vehicleYear);
         $this->validate([
             'plate' => ['required', 'string', 'max:32', Rule::unique('vehicles')->ignore($this->editingId)],
             'vehicleBrand' => 'required|string|max:100',
             'vehicleModel' => 'required|string|max:100',
             'vehicleVersion' => 'required|string|max:100',
             'vehicleColor' => 'required|string|max:64',
+            'vehicleEconomicNumber' => 'nullable|string|max:100',
+            'vehicleYear' => 'nullable|integer|between:1000,9999',
             'vehicleOwnership' => ['required', Rule::in(array_keys(Vehicle::OWNERSHIP_TYPES))],
             'vehicleRfidId' => [Rule::requiredIf($this->editingId === null), 'nullable', 'integer', 'exists:rfid_tags,id'],
             'vehicleCompanyId' => [
@@ -884,6 +902,8 @@ class Workspace extends Component
                     'model' => $this->vehicleModel,
                     'version' => $this->vehicleVersion,
                     'color' => $this->vehicleColor,
+                    'economic_number' => $this->vehicleEconomicNumber !== '' ? $this->vehicleEconomicNumber : null,
+                    'year' => $this->vehicleYear !== '' ? (int) $this->vehicleYear : null,
                     'ownership' => $this->vehicleOwnership,
                     'company_id' => $this->vehicleOwnership === 'company' && $this->vehicleCompanyId !== '' ? (int) $this->vehicleCompanyId : null,
                     'active' => $this->active,
@@ -1759,12 +1779,18 @@ class Workspace extends Component
                 ->where('active', $this->section === 'people')
                 ->when(($vehicleGroups = app(ApplyGroupStatus::class)->vehicleGroupIds()) !== [], fn ($q) => $q->where(fn ($q) => $q->whereNull('group_id')->orWhereNotIn('group_id', $vehicleGroups)))
                 ->where(fn ($q) => $q->where('name', 'like', '%'.$this->search.'%')->orWhere('employee_number', 'like', '%'.$this->search.'%'))->orderBy('name')->paginate(20),
-            'vehicles', 'inactive-vehicles' => $access->constrainVehicles(Vehicle::query(), $user)
+            'vehicles', 'personal-vehicles', 'company-vehicles', 'inactive-vehicles' => $access->constrainVehicles(Vehicle::query(), $user)
                 ->with([
-                    'assignments' => fn ($q) => $q->whereNull('revoked_at')->with('tag')->orderBy('id'),
+                    'assignments' => fn ($q) => $q->whereNull('revoked_at')->with('tag')
+                        ->when($this->section === 'personal-vehicles', fn ($query) => $query->with([
+                            'person' => fn ($people) => $access->constrain($people->getQuery(), 'people.company_id', $user),
+                        ]))->orderBy('id'),
                     'hikcentralRfidTag' => fn ($q) => $q->whereNull('removed_at'),
                 ])
-                ->where('active', $this->section === 'vehicles')->where('plate', 'like', '%'.$this->search.'%')->orderBy('plate')->paginate(20),
+                ->where('active', $this->section !== 'inactive-vehicles')
+                ->when($this->section === 'personal-vehicles', fn ($q) => $q->where('ownership', 'personal'))
+                ->when($this->section === 'company-vehicles', fn ($q) => $q->where('ownership', 'company'))
+                ->where('plate', 'like', '%'.$this->search.'%')->orderBy('plate')->paginate(20),
             'companies' => $access->constrain(Company::with('hikcentralGroups'), 'companies.id', $user)
                 ->when($this->search !== '', fn ($query) => $query->whereAny(['name', 'short_name', 'location'], 'like', '%'.$this->search.'%'))
                 ->orderBy('name')->orderBy('id')->paginate(20),
@@ -1773,11 +1799,24 @@ class Workspace extends Component
                 ->when($this->section === 'groups', fn ($q) => $q->whereNull('removed_at'), fn ($q) => $q->whereNotNull('removed_at'))
                 ->where('name', 'like', '%'.$this->search.'%')->orderBy('name')->orderBy('id')->paginate(20),
             'rfid' => $access->constrainAssignments(RfidAssignment::with(['person', 'vehicle', 'tag']), $user)->latest('id')->paginate(20),
-            'rfid-tags' => $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')
+            'rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned' => $access->constrainRfidTags(RfidTag::query(), $user)->whereNull('removed_at')
                 ->with([
                     'activeAssignment.vehicle' => fn ($q) => $access->constrainVehicles($q->getQuery(), $user),
+                    'activeAssignment.person' => fn ($q) => $access->constrain($q->getQuery(), 'people.company_id', $user),
                     'hikcentralVehicle' => fn ($q) => $access->constrainVehicles($q->getQuery(), $user),
                 ])
+                ->when($this->section === 'rfid-tags-vehicles', fn ($query) => $query->with([
+                    'activeAssignment.vehicle.assignments' => fn ($assignments) => $assignments->whereNull('revoked_at')
+                        ->with(['person' => fn ($people) => $access->constrain($people->getQuery(), 'people.company_id', $user)])
+                        ->orderBy('id'),
+                ]))
+                ->when($this->section === 'rfid-tags-people', fn ($query) => $query->whereHas('activeAssignment', fn ($assignment) => $assignment
+                    ->whereNull('revoked_at')->whereNull('vehicle_id')
+                    ->whereHas('person', fn ($people) => $access->constrain($people, 'people.company_id', $user))))
+                ->when($this->section === 'rfid-tags-vehicles', fn ($query) => $query->whereHas('activeAssignment', fn ($assignment) => $assignment
+                    ->whereNull('revoked_at')->whereHas('vehicle', fn ($vehicles) => $access->constrainVehicles($vehicles, $user))))
+                ->when($this->section === 'rfid-tags-unassigned', fn ($query) => $query
+                    ->whereDoesntHave('activeAssignment', fn ($assignment) => $assignment->whereNull('revoked_at')))
                 ->where('number', 'like', '%'.$this->search.'%')->latest('id')->paginate(20),
             'inactive-rfid' => $access->constrainRfidTags(RfidTag::query(), $user)->whereNotNull('removed_at')->with(['assignments' => fn ($q) => $q->with(['person', 'vehicle'])->latest('id')])
                 ->where('number', 'like', '%'.$this->search.'%')->latest('removed_at')->latest('id')->paginate(20),
@@ -1801,7 +1840,7 @@ class Workspace extends Component
                     ->orderBy('devices.name')->orderBy('device_readers.door_name')->orderBy('device_readers.external_id')->select('device_readers.*')->get()
                 : collect(),
             'summary' => $this->section === 'summary' ? $this->summary() : null,
-            'companies' => in_array($this->section, ['devices', 'people', 'vehicles', 'rfid-tags', 'users']) ? $access->constrain(Company::query(), 'companies.id', $user)->orderBy('name')->get(['id', 'name', 'short_name']) : collect(),
+            'companies' => in_array($this->section, ['devices', 'people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'inactive-vehicles', 'rfid-tags', 'rfid-tags-unassigned', 'users']) ? $access->constrain(Company::query(), 'companies.id', $user)->orderBy('name')->get(['id', 'name', 'short_name']) : collect(),
             'companyHikcentralGroups' => $this->section === 'companies' && $this->showCompanyModal && $user->hasRole('Administrador')
                 ? Group::whereNotNull('hikcentral_index_code')
                     ->whereNotIn('hikcentral_index_code', array_filter([
@@ -1816,7 +1855,7 @@ class Workspace extends Component
             'inactiveSummary' => $this->section === 'inactive-summary' ? $this->inactiveSummary() : [],
             'rfidTags' => $this->section === 'rfid' && $this->showAssignmentModal
                 ? $access->constrainRfidTags(RfidTag::query(), $user)->available()->orderBy('number')->get() : collect(),
-            'vehicleRfidTags' => $this->section === 'vehicles' && $this->showVehicleModal && $this->editingId === null
+            'vehicleRfidTags' => in_array($this->section, ['vehicles', 'personal-vehicles', 'company-vehicles']) && $this->showVehicleModal && $this->editingId === null
                 ? $access->constrainRfidTags(RfidTag::query(), $user)->available()
                     ->when($this->vehicleOwnership === 'company' && $this->vehicleCompanyId !== '',
                         fn ($query) => $query->where(fn ($tags) => $tags->whereNull('company_id')->orWhere('company_id', $this->vehicleCompanyId)))
@@ -1858,7 +1897,7 @@ class Workspace extends Component
     }
 
     /**
-     * Quick view for the configured day: active catalog sizes and today's events, broken down by the company of each device.
+     * Quick view for the configured day: passages by device company.
      */
     private function summary(): array
     {
@@ -1866,26 +1905,27 @@ class Workspace extends Component
         $user = auth()->user();
         $access = app(CompanyAccess::class);
         $companyIds = $access->companyIds($user);
-        $today = $access->constrainMovements(Movement::query(), $user)
-            ->where('occurred_at', '>=', $start->utc())->where('occurred_at', '<', $start->addDay()->utc());
-        $events = [];
-        foreach ((clone $today)->join('devices', 'devices.id', '=', 'movements.device_id')
-            ->selectRaw('devices.company_id as company_id, count(*) as total')->groupBy('devices.company_id')->get() as $row) {
-            $events[$row->company_id ?? 0] = (int) $row->total;
+        $events = app(RecentAccessPassages::class)->countsForDay($start->utc(), $start->addDay()->utc());
+        $empty = ['people' => ['entry' => 0, 'exit' => 0], 'vehicles' => ['entry' => 0, 'exit' => 0]];
+        $totals = $empty;
+        foreach ($events as $counts) {
+            foreach (['people', 'vehicles'] as $type) {
+                foreach (['entry', 'exit'] as $direction) {
+                    $totals[$type][$direction] += $counts[$type][$direction];
+                }
+            }
         }
         $companies = $access->constrain(Company::withCount(['devices' => fn ($query) => $access->constrain($query, 'devices.company_id', $user)]), 'companies.id', $user)
             ->orderBy('name')->get()
-            ->map(fn (Company $company) => ['name' => $company->name, 'short_name' => $company->short_name, 'devices' => $company->devices_count, 'events' => $events[$company->id] ?? 0])
+            ->map(fn (Company $company) => ['name' => $company->name, 'short_name' => $company->short_name, 'devices' => $company->devices_count, 'events' => $events[$company->id] ?? $empty])
             ->all();
         if ($companyIds === null && (($unassigned = Device::whereNull('company_id')->count()) > 0 || isset($events[0]))) {
-            $companies[] = ['name' => 'Sin empresa', 'short_name' => '—', 'devices' => $unassigned, 'events' => $events[0] ?? 0];
+            $companies[] = ['name' => 'Sin empresa', 'short_name' => '—', 'devices' => $unassigned, 'events' => $events[0] ?? $empty];
         }
 
         return [
             'date' => $start->format('Y-m-d'),
-            'active_people' => $access->constrain(Person::query(), 'people.company_id', $user)->where('active', true)->count(),
-            'active_vehicles' => $access->constrainVehicles(Vehicle::query(), $user)->where('active', true)->count(),
-            'events_today' => (clone $today)->count(),
+            'events_today' => $totals,
             'companies' => $companies,
         ];
     }

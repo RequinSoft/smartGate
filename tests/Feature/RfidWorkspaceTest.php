@@ -33,6 +33,129 @@ class RfidWorkspaceTest extends TestCase
         Queue::fake();
     }
 
+    public function test_vehicle_menu_groups_the_general_and_filtered_links(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        foreach (['vehicles', 'personal-vehicles', 'company-vehicles'] as $section) {
+            $html = $this->actingAs($admin)->get('/'.$section)->assertOk()->getContent();
+            $document = new DOMDocument;
+            @$document->loadHTML($html);
+            $xpath = new DOMXPath($document);
+            $submenu = "//nav//details[contains(concat(' ', normalize-space(@class), ' '), ' nav-submenu ')]";
+            $this->assertSame(1, $xpath->query($submenu.'[@open]')->length);
+            foreach (['vehicles', 'personal-vehicles', 'company-vehicles'] as $link) {
+                $this->assertSame(1, $xpath->query($submenu.'//a[@href="'.route($link).'"]')->length);
+            }
+            $this->assertSame(1, $xpath->query($submenu.'//a[@href="'.route($section).'" and @aria-current="page"]')->length);
+        }
+
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        $this->actingAs($auditor)->get('/audit')->assertOk()->assertDontSee('nav-submenu', false);
+    }
+
+    public function test_rfid_views_group_current_assignments_and_unassigned_tags(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $operator = User::factory()->create()->assignRole('Operador');
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $visible = Person::create(['employee_number' => 'A', 'name' => 'Persona Alfa', 'company_id' => $alpha->id]);
+        $hidden = Person::create(['employee_number' => 'B', 'name' => 'Persona Beta', 'company_id' => $beta->id]);
+        $personal = Vehicle::create(['plate' => 'PER-1', 'description' => 'Personal', 'ownership' => 'personal']);
+        $vehicle = Vehicle::create(['plate' => 'EMP-1', 'description' => 'Empresa', 'ownership' => 'company', 'company_id' => $alpha->id]);
+        $service = app(RfidService::class);
+        foreach (['100', '200', '300', '400', '500', '600', '700'] as $number) {
+            RfidTag::create(['number' => $number, 'company_id' => $alpha->id]);
+        }
+        RfidTag::create(['number' => '800', 'company_id' => $beta->id]);
+        RfidTag::create(['number' => '900', 'company_id' => $alpha->id, 'removed_at' => now()]);
+        RfidTag::where('number', '200')->update(['for_vehicles' => true]);
+        $service->assign('100', $visible->id, null, [], $admin);
+        $service->assign('200', $visible->id, $personal->id, [], $admin);
+        $service->assign('300', null, $vehicle->id, [], $admin);
+        $service->revoke($service->assign('400', $visible->id, null, [], $admin)->id);
+        $service->assign('600', $hidden->id, null, [], $admin);
+        RfidTag::where('number', '600')->update(['company_id' => $alpha->id]);
+        Vehicle::create(['plate' => 'RESERVA', 'description' => 'Reservado', 'ownership' => 'company', 'company_id' => $alpha->id, 'hikcentral_rfid_tag_id' => RfidTag::where('number', '700')->value('id')]);
+
+        foreach ([
+            'rfid-tags' => ['700', '600', '500', '400', '300', '200', '100'],
+            'rfid-tags-people' => ['100'],
+            'rfid-tags-vehicles' => ['300', '200'],
+            'rfid-tags-unassigned' => ['700', '500', '400'],
+        ] as $section => $expected) {
+            Livewire::actingAs($operator)->test(Workspace::class, ['section' => $section])
+                ->assertViewHas('rows', function ($rows) use ($expected, $section) {
+                    $this->assertSame($expected, $rows->pluck('number')->all(), $section);
+
+                    return true;
+                })
+                ->set('search', '200')
+                ->assertViewHas('rows', fn ($rows) => $rows->pluck('number')->all() === (in_array('200', $expected) ? ['200'] : []));
+        }
+        $this->actingAs($operator)->get('/rfid-tags-people')->assertOk()
+            ->assertSeeHtml('<td>Persona Alfa</td>')->assertDontSee('Persona Beta');
+        $this->get('/rfid-tags-unassigned')->assertOk()->assertSee('RESERVA')
+            ->assertSee('reservada para HikCentral');
+
+        $component = Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'rfid-tags-unassigned'])
+            ->call('createRfid')->assertSee('Empresa')
+            ->set('number', '111')->set('rfidCompanyId', (string) $alpha->id)
+            ->call('saveRfid')->assertHasNoErrors()->assertSee('111');
+        $this->assertDatabaseHas('rfid_tags', ['number' => '111', 'company_id' => $alpha->id]);
+
+        foreach (['rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned'] as $section) {
+            $document = new DOMDocument;
+            @$document->loadHTML($this->actingAs($operator)->get('/'.$section)->assertOk()->getContent());
+            $xpath = new DOMXPath($document);
+            $submenu = "//nav//details[contains(concat(' ', normalize-space(@class), ' '), ' nav-submenu ')][.//a[@href='".route('rfid-tags')."']]";
+            $this->assertSame(1, $xpath->query($submenu.'[@open]')->length);
+            $this->assertSame(1, $xpath->query($submenu.'//a[@href="'.route($section).'" and @aria-current="page"]')->length);
+        }
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        foreach (['rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned'] as $section) {
+            $this->actingAs($auditor)->get('/'.$section)->assertForbidden();
+        }
+    }
+
+    public function test_vehicle_rfid_view_shows_economic_number_and_visible_current_responsibles(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $operator = User::factory()->create()->assignRole('Operador');
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $visible = Person::create(['employee_number' => 'A', 'name' => 'Persona Alfa', 'company_id' => $alpha->id]);
+        $hidden = Person::create(['employee_number' => 'B', 'name' => 'Persona Beta', 'company_id' => $beta->id]);
+        $revoked = Person::create(['employee_number' => 'C', 'name' => 'Persona Revocada', 'company_id' => $alpha->id]);
+        $vehicle = Vehicle::create(['plate' => 'PER-1', 'description' => 'Personal', 'ownership' => 'personal', 'economic_number' => 'ECO-001']);
+        $companyVehicle = Vehicle::create(['plate' => 'EMP-1', 'description' => 'Empresa', 'ownership' => 'company', 'company_id' => $alpha->id]);
+        $service = app(RfidService::class);
+        $service->assignHikCentralVehicleTag('9001', $vehicle, $admin);
+        RfidTag::where('number', '9001')->update(['company_id' => $alpha->id]);
+        $service->assign('9002', $visible->id, $vehicle->id, [], $admin);
+        $service->assign('9003', $hidden->id, $vehicle->id, [], $admin);
+        $service->revoke($service->assign('9004', $revoked->id, $vehicle->id, [], $admin)->id);
+        $service->assign('9005', $visible->id, $vehicle->id, [], $admin);
+        $service->assign('9006', null, $companyVehicle->id, [], $admin);
+
+        $response = $this->actingAs($operator)->get('/rfid-tags-vehicles')->assertOk()
+            ->assertSeeHtml('<th>Número económico</th>')->assertSeeHtml('<th>Persona asignada</th>')
+            ->assertDontSee('Persona Beta')->assertDontSee('Persona Revocada');
+        $document = new DOMDocument;
+        @$document->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
+        $xpath = new DOMXPath($document);
+        $this->assertSame('ECO-001', $xpath->query('//tr[td[1]="9001"]/td[4]')->item(0)->textContent);
+        $this->assertSame('Persona Alfa', $xpath->query('//tr[td[1]="9001"]/td[5]')->item(0)->textContent);
+        $this->assertSame('', $xpath->query('//tr[td[1]="9006"]/td[4]')->item(0)->textContent);
+        $this->assertSame('', $xpath->query('//tr[td[1]="9006"]/td[5]')->item(0)->textContent);
+
+        $this->actingAs($admin)->get('/rfid-tags-vehicles')->assertOk()
+            ->assertSeeHtml('<td>Persona Alfa, Persona Beta</td>')->assertDontSee('Persona Revocada');
+        $this->get('/rfid-tags')->assertOk()->assertDontSeeHtml('<th>Número económico</th>');
+    }
+
     public function test_rfid_catalog_registration_is_separate_from_assignments(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');

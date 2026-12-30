@@ -11,6 +11,8 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\RfidService;
 use Database\Seeders\RoleSeeder;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -73,25 +75,12 @@ class InactiveRecordsTest extends TestCase
         $this->actingAs($auditor)->get('/inactive-summary')->assertForbidden();
     }
 
-    public function test_dashboard_counts_only_active_people_and_vehicles(): void
+    public function test_dashboard_does_not_show_active_people_or_vehicle_cards(): void
     {
         $operator = User::factory()->create()->assignRole('Operador');
-        $company = Company::create(['name' => 'Empresa panel', 'short_name' => 'EP']);
-        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
-        Person::create(['employee_number' => 'ON-001', 'name' => 'Activo', 'active' => true, 'company_id' => $company->id]);
-        Person::create(['employee_number' => 'OFF-001', 'name' => 'Inactivo', 'active' => false, 'company_id' => $company->id]);
-        Vehicle::create(['plate' => 'ON-001', 'description' => 'Activo', 'active' => true, 'ownership' => 'company', 'company_id' => $company->id]);
-        Vehicle::create(['plate' => 'OFF-001', 'description' => 'Inactivo', 'active' => false, 'ownership' => 'company', 'company_id' => $company->id]);
-
         $this->actingAs($operator)->get('/summary')->assertOk()
-            ->assertSee('<span>Personas activas</span><strong>1</strong>', false)
-            ->assertSee('<span>Vehículos activos</span><strong>1</strong>', false);
-
-        Person::where('active', true)->update(['active' => false]);
-        Vehicle::where('active', true)->update(['active' => false]);
-        $this->get('/summary')->assertOk()
-            ->assertSee('<span>Personas activas</span><strong>0</strong>', false)
-            ->assertSee('<span>Vehículos activos</span><strong>0</strong>', false);
+            ->assertDontSee('Personas activas')->assertDontSee('Vehículos activos')
+            ->assertSee('Entradas de personas hoy')->assertSee('Salidas de vehículos hoy');
     }
 
     public function test_personnel_lists_and_search_keep_active_and_inactive_people_separate(): void
@@ -172,5 +161,61 @@ class InactiveRecordsTest extends TestCase
 
         Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'inactive-vehicles'])
             ->assertSeeHtml('<td>De la empresa</td>')->assertSee('Sin clasificar: definir personal/empresa');
+    }
+
+    public function test_vehicle_type_links_show_only_active_matching_vehicles(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'EM']);
+        $personal = Vehicle::create(['plate' => 'PERSONAL-1', 'description' => 'Personal', 'ownership' => 'personal']);
+        $companyVehicle = Vehicle::create(['plate' => 'EMPRESA-1', 'description' => 'Empresa', 'ownership' => 'company', 'company_id' => $company->id]);
+        $legacy = Vehicle::create(['plate' => 'LEGACY-1', 'description' => 'Sin clasificar']);
+        Vehicle::create(['plate' => 'INACTIVO-1', 'description' => 'Inactivo', 'ownership' => 'personal', 'active' => false]);
+
+        $this->assertContains('personal-vehicles', Workspace::menuGroupsFor($admin)['Operativos']);
+        $this->assertContains('company-vehicles', Workspace::menuGroupsFor($admin)['Operativos']);
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
+            ->assertViewHas('rows', fn ($rows) => $rows->pluck('id')->sort()->values()->all() === collect([$personal->id, $companyVehicle->id, $legacy->id])->sort()->values()->all());
+        foreach (['personal-vehicles' => $personal, 'company-vehicles' => $companyVehicle] as $section => $expected) {
+            Livewire::actingAs($admin)->test(Workspace::class, ['section' => $section])
+                ->assertViewHas('rows', fn ($rows) => $rows->pluck('id')->all() === [$expected->id])
+                ->set('search', 'NO-EXISTE')
+                ->assertViewHas('rows', fn ($rows) => $rows->isEmpty());
+        }
+
+        $auditor = User::factory()->create()->assignRole('Auditor');
+        $this->actingAs($auditor)->get('/personal-vehicles')->assertForbidden();
+        $this->get('/company-vehicles')->assertForbidden();
+    }
+
+    public function test_personal_vehicles_show_current_assigned_people_with_company_scope(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $operator = User::factory()->create()->assignRole('Operador');
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $vehicle = Vehicle::create(['plate' => 'PER-1', 'description' => 'Personal', 'ownership' => 'personal', 'economic_number' => 'ECO-123']);
+        Vehicle::create(['plate' => 'SIN-ASIGNAR', 'description' => 'Personal', 'ownership' => 'personal']);
+        $visible = Person::create(['employee_number' => 'A-1', 'name' => 'Persona Alfa', 'company_id' => $alpha->id]);
+        $hidden = Person::create(['employee_number' => 'B-1', 'name' => 'Persona Beta', 'company_id' => $beta->id]);
+        $revoked = Person::create(['employee_number' => 'A-2', 'name' => 'Persona Revocada', 'company_id' => $alpha->id]);
+        $service = app(RfidService::class);
+        $service->assign('1001', $visible->id, $vehicle->id, [], $admin);
+        $service->assign('1002', $visible->id, $vehicle->id, [], $admin);
+        $service->assign('1003', $hidden->id, $vehicle->id, [], $admin);
+        $service->revoke($service->assign('1004', $revoked->id, $vehicle->id, [], $admin)->id);
+
+        $response = $this->actingAs($admin)->get('/personal-vehicles')->assertOk()
+            ->assertSeeHtml('<th>Personal asignado</th>')->assertDontSeeHtml('<th>Número económico</th>')
+            ->assertSeeHtml('<td>Persona Alfa, Persona Beta</td>')->assertDontSee('Persona Revocada')
+            ->assertDontSeeHtml('<td>ECO-123</td>');
+        $document = new DOMDocument;
+        @$document->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
+        $xpath = new DOMXPath($document);
+        $this->assertSame('—', $xpath->query('//tr[td[2]="SIN-ASIGNAR"]/td[3]')->item(0)->textContent);
+        $this->get('/vehicles')->assertOk()->assertSeeHtml('<th>Número económico</th>')->assertSeeHtml('<td>ECO-123</td>');
+        $this->actingAs($operator)->get('/personal-vehicles')->assertOk()
+            ->assertSeeHtml('<td>Persona Alfa</td>')->assertDontSee('Persona Beta')->assertDontSee('Persona Revocada');
     }
 }

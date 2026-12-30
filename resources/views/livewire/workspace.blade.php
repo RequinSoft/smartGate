@@ -73,16 +73,16 @@
                 </div>
             </div>
         @endif
-    @elseif(in_array($section, ['vehicles', 'inactive-vehicles']))
+    @elseif(in_array($section, ['vehicles', 'personal-vehicles', 'company-vehicles', 'inactive-vehicles']))
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar placa" wire:model.live.debounce.400ms="search" />
-                @if($section === 'vehicles' && auth()->user()->can('vehicles.create'))<button type="button" wire:click="createVehicle">+ Añadir vehículo</button>@endif
+                @if($section !== 'inactive-vehicles' && auth()->user()->can('vehicles.create'))<button type="button" wire:click="createVehicle">+ Añadir vehículo</button>@endif
             </div>
             @error('vehicle')<div role="alert" class="alert error">{{ $message }}</div>@enderror
-            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Placa</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Versión</th><th>Color</th><th>RFID asignado</th><th></th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="vehicle-{{ $row->id }}"><td><img class="vehicle-photo" src="{{ $row->photo_path ? route('vehicles.photo', $row) : asset('images/default-vehicle.svg') }}" alt="Fotografía de {{ $row->plate }}"></td><td>{{ $row->plate }}</td>@if(isset(\App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership]))<td>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership] }}</td>@else<td><span class="badge badge-denied" title="Falta definir si el vehículo es personal o de la empresa"><span aria-hidden="true">⚠</span> Sin clasificar: definir personal/empresa</span></td>@endif<td>{{ $row->brand ?? '—' }}</td><td>{{ $row->model ?? '—' }}</td><td>{{ $row->version ?? '—' }}</td><td>{{ $row->color ?? '—' }}</td><td>{{ $row->assignments->pluck('tag.number')->push($row->hikcentralRfidTag?->number)->filter(fn ($number) => $number !== null)->uniqueStrict()->implode(', ') }}</td><td><div class="actions">@can('vehicles.edit')<button class="secondary" wire:click="editVehicle({{ $row->id }})">Editar</button>@endcan @if($row->active && auth()->user()->can('vehicles.deactivate'))<button class="secondary" wire:click="setVehicleActive({{ $row->id }}, false)">Desactivar</button>@elseif(!$row->active && auth()->user()->can('vehicles.reactivate'))<button class="secondary" wire:click="setVehicleActive({{ $row->id }}, true)">Reactivar</button>@endif @can('vehicles.delete')<button type="button" class="danger" wire:click="deleteVehicle({{ $row->id }})" data-confirm="¿Eliminar este vehículo de SmartGate? Se revocarán sus tarjetas, incluso las compartidas con personas, y se solicitará su baja en los equipos donde SmartGate las haya enviado. HikCentral no se modificará: allí las tarjetas pueden seguir activas." wire:loading.attr="disabled" wire:target="deleteVehicle">Eliminar</button>@endcan</div></td></tr>
-                @empty<tr><td colspan="9" class="empty">{{ $section === 'vehicles' ? 'No hay vehículos activos.' : 'No hay vehículos inactivos.' }}</td></tr>@endforelse
+            <div class="table-wrap"><table><thead><tr><th>Foto</th><th>Placa</th><th>{{ $section === 'personal-vehicles' ? 'Personal asignado' : 'Número económico' }}</th><th>Año</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Versión</th><th>Color</th><th>RFID asignado</th><th></th></tr></thead><tbody>
+                @forelse($rows as $row)<tr wire:key="vehicle-{{ $row->id }}"><td><img class="vehicle-photo" src="{{ $row->photo_path ? route('vehicles.photo', $row) : asset('images/default-vehicle.svg') }}" alt="Fotografía de {{ $row->plate }}"></td><td>{{ $row->plate }}</td>@if($section === 'personal-vehicles') @php($responsibles = $row->assignments->pluck('person.name')->filter(fn ($name) => $name !== null)->uniqueStrict())<td>{{ $responsibles->isEmpty() ? '—' : $responsibles->implode(', ') }}</td>@else<td>{{ $row->economic_number ?? '—' }}</td>@endif<td>{{ $row->year ?? '—' }}</td>@if(isset(\App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership]))<td>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$row->ownership] }}</td>@else<td><span class="badge badge-denied" title="Falta definir si el vehículo es personal o de la empresa"><span aria-hidden="true">⚠</span> Sin clasificar: definir personal/empresa</span></td>@endif<td>{{ $row->brand ?? '—' }}</td><td>{{ $row->model ?? '—' }}</td><td>{{ $row->version ?? '—' }}</td><td>{{ $row->color ?? '—' }}</td><td>{{ $row->assignments->pluck('tag.number')->push($row->hikcentralRfidTag?->number)->filter(fn ($number) => $number !== null)->uniqueStrict()->implode(', ') }}</td><td><div class="actions">@can('vehicles.edit')<button class="secondary" wire:click="editVehicle({{ $row->id }})">Editar</button>@endcan @if($row->active && auth()->user()->can('vehicles.deactivate'))<button class="secondary" wire:click="setVehicleActive({{ $row->id }}, false)">Desactivar</button>@elseif(!$row->active && auth()->user()->can('vehicles.reactivate'))<button class="secondary" wire:click="setVehicleActive({{ $row->id }}, true)">Reactivar</button>@endif @can('vehicles.delete')<button type="button" class="danger" wire:click="deleteVehicle({{ $row->id }})" data-confirm="¿Eliminar este vehículo de SmartGate? Se revocarán sus tarjetas, incluso las compartidas con personas, y se solicitará su baja en los equipos donde SmartGate las haya enviado. HikCentral no se modificará: allí las tarjetas pueden seguir activas." wire:loading.attr="disabled" wire:target="deleteVehicle">Eliminar</button>@endcan</div></td></tr>
+                @empty<tr><td colspan="11" class="empty">{{ $section === 'inactive-vehicles' ? 'No hay vehículos inactivos.' : 'No hay vehículos activos.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showVehicleModal)
@@ -96,6 +96,8 @@
                         @if($errors->any())<div role="alert" class="alert error"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
                         <div class="form-grid">
                             <x-input label="Placa / matrícula" wire:model="plate" required maxlength="32" />
+                            <x-input label="Número económico (opcional)" wire:model="vehicleEconomicNumber" maxlength="100" />
+                            <x-input label="Año (opcional)" type="number" wire:model="vehicleYear" min="1000" max="9999" />
                             @if(!$editingId)
                                 <x-select label="RFID que se enviará a HikCentral" wire:model="vehicleRfidId" required>
                                     <option value="">Seleccionar…</option>
@@ -142,15 +144,24 @@
                 @empty<tr><td colspan="4" class="empty">No hay RFID inactivos.</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
-    @elseif($section === 'rfid-tags')
+    @elseif(in_array($section, ['rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned']))
         <section class="card">
             <div class="toolbar">
                 <x-input label="Buscar RFID" wire:model.live.debounce.400ms="search" />
-                @can('rfid.create')<button type="button" wire:click="createRfid">+ Añadir RFID</button>@endcan
+                @if(in_array($section, ['rfid-tags', 'rfid-tags-unassigned'])) @can('rfid.create')<button type="button" wire:click="createRfid">+ Añadir RFID</button>@endcan @endif
             </div>
-            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th><th>Vehículo asignado</th><th>Fecha de registro</th></tr></thead><tbody>
-                @forelse($rows as $row)<tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>@if($row->for_vehicles)<span class="badge">Para vehículos</span>@else<span class="muted">General</span>@endif</td><td>{{ collect([$row->activeAssignment?->vehicle?->plate, $row->hikcentralVehicle?->plate])->filter(fn ($plate) => $plate !== null)->uniqueStrict()->implode(', ') }}</td><td>{{ \App\Support\Settings::local($row->created_at) }}</td></tr>
-                @empty<tr><td colspan="4" class="empty">No hay RFID registrados.</td></tr>@endforelse
+            @if($section === 'rfid-tags-unassigned')<p class="muted small">Sin asignación RFID vigente. Una tarjeta reservada para HikCentral puede aparecer aquí sin estar disponible para reutilizarse.</p>@endif
+            <div class="table-wrap"><table><thead><tr><th>Número RFID</th><th>Uso</th>@if($section === 'rfid-tags-people')<th>Persona asignada</th>@endif<th>Vehículo asignado</th>@if($section === 'rfid-tags-vehicles')<th>Número económico</th><th>Persona asignada</th>@endif<th>Fecha de registro</th></tr></thead><tbody>
+                @forelse($rows as $row)
+                    <tr wire:key="rfid-tag-{{ $row->id }}"><td>{{ $row->number }}</td><td>@if($row->for_vehicles)<span class="badge">Para vehículos</span>@else<span class="muted">General</span>@endif</td>@if($section === 'rfid-tags-people')<td>{{ $row->activeAssignment?->person?->name ?? '—' }}</td>@endif<td>{{ collect([$row->activeAssignment?->vehicle?->plate, $row->hikcentralVehicle?->plate])->filter(fn ($plate) => $plate !== null)->uniqueStrict()->implode(', ') }}</td>
+                        @if($section === 'rfid-tags-vehicles')
+                            @php($assignedVehicle = $row->activeAssignment?->vehicle)
+                            <td>{{ $assignedVehicle?->economic_number ?? '' }}</td>
+                            <td>{{ ($assignedVehicle?->assignments ?? collect())->pluck('person.name')->filter(fn ($name) => $name !== null)->uniqueStrict()->implode(', ') }}</td>
+                        @endif
+                        <td>{{ \App\Support\Settings::local($row->created_at) }}</td>
+                    </tr>
+                @empty<tr><td colspan="{{ $section === 'rfid-tags-people' ? 5 : ($section === 'rfid-tags-vehicles' ? 6 : 4) }}" class="empty">{{ $section === 'rfid-tags' ? 'No hay RFID registrados.' : 'No hay RFID para mostrar.' }}</td></tr>@endforelse
             </tbody></table></div>{{ $rows->links() }}
         </section>
         @if($showRfidModal)
@@ -549,17 +560,18 @@
         </section>
     @elseif($section === 'summary')
         <div wire:poll.60s>
-            <div class="stats">
-                <section class="card"><span>Personas activas</span><strong>{{ $summary['active_people'] }}</strong><a class="muted small" href="{{ route('people') }}">Ver personal</a></section>
-                <section class="card"><span>Vehículos activos</span><strong>{{ $summary['active_vehicles'] }}</strong><a class="muted small" href="{{ route('vehicles') }}">Ver vehículos</a></section>
-                <section class="card"><span>Eventos registrados hoy · {{ $summary['date'] }}</span><strong>{{ $summary['events_today'] }}</strong><a class="muted small" href="{{ route('movements') }}">Ver movimientos</a></section>
+            <div class="stats summary-stats">
+                <section class="card"><span>Entradas de personas hoy</span><strong>{{ $summary['events_today']['people']['entry'] }}</strong><a class="muted small" href="{{ route('people-events') }}">Ver eventos de personas</a></section>
+                <section class="card"><span>Salidas de personas hoy</span><strong>{{ $summary['events_today']['people']['exit'] }}</strong><a class="muted small" href="{{ route('people-events') }}">Ver eventos de personas</a></section>
+                <section class="card"><span>Entradas de vehículos hoy</span><strong>{{ $summary['events_today']['vehicles']['entry'] }}</strong><a class="muted small" href="{{ route('vehicle-events') }}">Ver eventos de vehículos</a></section>
+                <section class="card"><span>Salidas de vehículos hoy</span><strong>{{ $summary['events_today']['vehicles']['exit'] }}</strong><a class="muted small" href="{{ route('vehicle-events') }}">Ver eventos de vehículos</a></section>
             </div>
             <section class="card">
-                <h2>Eventos del día por empresa</h2>
-                <p class="muted small">Se cuentan los eventos de hoy ({{ \App\Support\Settings::timezone() }}) según la empresa de cada dispositivo. Asigne la empresa en Dispositivos. Se actualiza cada 60 segundos.</p>
-                <div class="table-wrap"><table><thead><tr><th>Empresa</th><th>Nombre corto</th><th>Dispositivos</th><th>Eventos hoy</th></tr></thead><tbody>
-                    @forelse($summary['companies'] as $company)<tr wire:key="summary-company-{{ $loop->index }}"><td>{{ $company['name'] }}</td><td>{{ $company['short_name'] }}</td><td>{{ $company['devices'] }}</td><td><strong>{{ $company['events'] }}</strong></td></tr>
-                    @empty<tr><td colspan="4" class="empty">Registre empresas en Administrativos › Empresas y asígnelas a los dispositivos.</td></tr>@endforelse
+                <h2>Pasos del día por empresa</h2>
+                <p class="muted small">Pasos de hoy ({{ $summary['date'] }}, {{ \App\Support\Settings::timezone() }}) según la empresa del dispositivo, agrupados como en los eventos de personas y vehículos. Se excluyen accesos denegados y pasos sin sentido determinado. Se actualiza cada 60 segundos.</p>
+                <div class="table-wrap"><table><thead><tr><th>Empresa</th><th>Nombre corto</th><th>Dispositivos</th><th>Entradas personas</th><th>Salidas personas</th><th>Entradas vehículos</th><th>Salidas vehículos</th></tr></thead><tbody>
+                    @forelse($summary['companies'] as $company)<tr wire:key="summary-company-{{ $loop->index }}"><td>{{ $company['name'] }}</td><td>{{ $company['short_name'] }}</td><td>{{ $company['devices'] }}</td><td><strong>{{ $company['events']['people']['entry'] }}</strong></td><td><strong>{{ $company['events']['people']['exit'] }}</strong></td><td><strong>{{ $company['events']['vehicles']['entry'] }}</strong></td><td><strong>{{ $company['events']['vehicles']['exit'] }}</strong></td></tr>
+                    @empty<tr><td colspan="7" class="empty">Registre empresas en Administrativos › Empresas y asígnelas a los dispositivos.</td></tr>@endforelse
                 </tbody></table></div>
             </section>
         </div>

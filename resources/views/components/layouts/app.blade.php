@@ -35,7 +35,31 @@
                             <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
                         </summary>
                         <div class="nav-links">
+                            @php($submenus = [
+                                'vehicles' => ['vehicles' => 'Todos los vehículos', 'personal-vehicles' => 'Personales', 'company-vehicles' => 'De la empresa'],
+                                'rfid-tags' => ['rfid-tags' => 'Todos los RFID', 'rfid-tags-people' => 'Personas', 'rfid-tags-vehicles' => 'Vehículos', 'rfid-tags-unassigned' => 'Sin asignar'],
+                            ])
                             @foreach($sections as $key)
+                                @if(in_array($key, ['personal-vehicles', 'company-vehicles', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned'], true))
+                                    @continue
+                                @endif
+                                @if(isset($submenus[$key]))
+                                    <details class="nav-submenu" @if(request()->routeIs(...array_keys($submenus[$key]))) open @endif>
+                                        <summary>
+                                            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ \App\Livewire\Workspace::MENU_ICONS[$key] }}"/></svg>
+                                            <span>{{ \App\Livewire\Workspace::SECTIONS[$key][0] }}</span>
+                                            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                                        </summary>
+                                        <div class="nav-submenu-links">
+                                            @foreach($submenus[$key] as $childKey => $label)
+                                                @if(in_array($childKey, $sections, true))
+                                                    <a href="{{ route($childKey) }}" @class(['selected' => request()->routeIs($childKey)]) @if(request()->routeIs($childKey)) aria-current="page" @endif>{{ $label }}</a>
+                                                @endif
+                                            @endforeach
+                                        </div>
+                                    </details>
+                                    @continue
+                                @endif
                                 <a href="{{ route($key) }}" @if(in_array($key, ['summary', 'people-events', 'vehicle-events'], true)) wire:navigate @endif @class(['selected' => request()->routeIs($key)]) @if(request()->routeIs($key)) aria-current="page" @endif>
                                     <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ \App\Livewire\Workspace::MENU_ICONS[\Illuminate\Support\Str::after($key, 'audit-')] ?? \App\Livewire\Workspace::MENU_ICONS['audit'] }}"/></svg>
                                     <span>{{ \App\Livewire\Workspace::SECTIONS[$key][0] }}</span>

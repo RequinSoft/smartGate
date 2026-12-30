@@ -17,6 +17,8 @@ use App\Models\Vehicle;
 use App\Services\IsapiClient;
 use App\Services\RecordMovement;
 use App\Services\RfidService;
+use App\Support\Settings;
+use Carbon\CarbonImmutable;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -336,6 +338,69 @@ class RfidTest extends TestCase
             $this->assertMatchesRegularExpression('/<div(?=[^>]*wire:id=")(?=[^>]*class="table-wrap")(?=[^>]*wire:poll\.30s)[^>]*>/', $html);
             $this->assertSame(1, substr_count($html, 'wire:poll.30s'));
         }
+    }
+
+    public function test_summary_counts_all_grouped_entries_and_exits_by_type_and_company(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 15:00:00', 'UTC'));
+        Settings::put(['timezone' => 'America/Mexico_City']);
+        $alpha = Company::create(['name' => 'Alfa', 'short_name' => 'AL']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'BE']);
+        DB::table('company_role')->insert(['company_id' => $alpha->id, 'role_id' => Role::findByName('Operador', 'web')->id]);
+        $this->device->update(['company_id' => $alpha->id]);
+        $other = Device::create(['name' => 'Otro', 'model' => 'Prueba', 'company_id' => $beta->id]);
+        $unassigned = Device::create(['name' => 'Sin empresa', 'model' => 'Prueba']);
+        $vehicle = Vehicle::create(['plate' => 'AUTO-1', 'description' => 'Vehículo', 'ownership' => 'company', 'company_id' => $alpha->id]);
+        $record = fn (string $id, string $time, array $fields = []) => Movement::create(array_replace([
+            'device_id' => $this->device->id, 'external_id' => $id, 'event_type' => '5:1', 'direction' => 'entry',
+            'location' => 'Acceso', 'occurred_at' => $time, 'received_at' => now(), 'payload' => [],
+            'person_id' => $this->person->id, 'card_number' => $id,
+        ], $fields));
+
+        $record('p1', '2026-12-14 07:00:00', ['card_number' => 'P']);
+        $record('p2', '2026-12-14 07:00:05', ['card_number' => 'P', 'direction' => 'exit']);
+        $record('p3', '2026-12-14 07:01:00', ['direction' => 'exit']);
+        $record('p-midnight1', '2026-12-14 05:59:58', ['card_number' => 'PMID']);
+        $record('p-midnight2', '2026-12-14 06:00:04', ['card_number' => 'PMID']);
+        $record('p-midnight3', '2026-12-14 06:00:20', ['card_number' => 'PMID', 'direction' => 'exit']);
+        $record('ambiguous1', '2026-12-14 07:06:00', ['card_number' => 'AMB']);
+        $record('ambiguous2', '2026-12-14 07:06:00', ['card_number' => 'AMB', 'direction' => 'exit']);
+        $record('denied', '2026-12-14 07:02:00', ['event_type' => '197635']);
+        $record('alarm', '2026-12-14 07:03:00', ['event_type' => '198657']);
+        $record('unknown', '2026-12-14 07:04:00', ['direction' => 'unknown']);
+        $record('unidentified', '2026-12-14 07:05:00', ['person_id' => null]);
+        $record('v1', '2026-12-14 08:00:00', ['vehicle_id' => $vehicle->id, 'card_number' => 'V']);
+        $record('v2', '2026-12-14 08:01:40', ['vehicle_id' => $vehicle->id, 'card_number' => 'V', 'direction' => 'exit']);
+        $record('v3', '2026-12-14 08:03:01', ['vehicle_id' => $vehicle->id, 'card_number' => 'V', 'direction' => 'exit']);
+        $entryReader = DeviceReader::create(['device_id' => $this->device->id, 'external_id' => '1']);
+        $exitReader = DeviceReader::create(['device_id' => $this->device->id, 'external_id' => '2', 'paired_reader_id' => $entryReader->id]);
+        $entryReader->update(['paired_reader_id' => $exitReader->id]);
+        $record('pair1', '2026-12-14 08:10:00', ['vehicle_id' => $vehicle->id, 'card_number' => 'PAIR', 'device_reader_id' => $entryReader->id]);
+        $record('pair2', '2026-12-14 08:10:05', ['vehicle_id' => $vehicle->id, 'card_number' => 'PAIR', 'device_reader_id' => $exitReader->id, 'direction' => 'exit']);
+        $record('pair-unknown1', '2026-12-14 08:15:00', ['vehicle_id' => $vehicle->id, 'card_number' => 'PAIR-UNKNOWN', 'device_reader_id' => $entryReader->id, 'direction' => 'unknown']);
+        $record('pair-unknown2', '2026-12-14 08:15:05', ['vehicle_id' => $vehicle->id, 'card_number' => 'PAIR-UNKNOWN', 'device_reader_id' => $exitReader->id]);
+        $record('midnight1', '2026-12-14 05:57:00', ['vehicle_id' => $vehicle->id, 'card_number' => 'MID']);
+        $record('midnight2', '2026-12-14 05:59:50', ['vehicle_id' => $vehicle->id, 'card_number' => 'MID']);
+        $record('midnight3', '2026-12-14 06:00:10', ['vehicle_id' => $vehicle->id, 'card_number' => 'MID']);
+        $record('beta', '2026-12-14 09:00:00', ['device_id' => $other->id]);
+        $record('no-company', '2026-12-14 09:01:00', ['device_id' => $unassigned->id, 'vehicle_id' => $vehicle->id, 'direction' => 'exit']);
+        $record('tomorrow', '2026-12-15 06:00:00', []);
+        foreach (range(1, 25) as $index) {
+            $record('extra-'.$index, '2026-12-14 10:00:00');
+        }
+
+        $alphaCounts = ['people' => ['entry' => 26, 'exit' => 2], 'vehicles' => ['entry' => 3, 'exit' => 1]];
+        $total = ['people' => ['entry' => 27, 'exit' => 2], 'vehicles' => ['entry' => 3, 'exit' => 2]];
+        Livewire::actingAs($this->actor)->test(Workspace::class, ['section' => 'summary'])
+            ->assertViewHas('summary', fn (array $summary) => $summary['date'] === '2026-12-14'
+                && $summary['events_today'] === $total
+                && array_column($summary['companies'], 'events', 'name')['Alfa'] === $alphaCounts)
+            ->assertSee('Entradas de personas hoy')->assertSee('Salidas de vehículos hoy');
+        $operator = User::factory()->create()->assignRole('Operador');
+        Livewire::actingAs($operator)->test(Workspace::class, ['section' => 'summary'])
+            ->assertViewHas('summary', fn (array $summary) => $summary['events_today'] === $alphaCounts
+                && array_column($summary['companies'], 'name') === ['Alfa']);
+        Settings::flush();
     }
 
     public function test_vehicle_events_show_current_related_people_and_leave_the_line_blank_when_none_exist(): void
