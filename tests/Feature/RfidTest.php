@@ -308,7 +308,7 @@ class RfidTest extends TestCase
 
         $this->assertSame(['entry', 'exit'], [$entry->fresh()->direction, $exit->fresh()->direction]);
         Livewire::test(Workspace::class, ['section' => 'vehicle-events'])
-            ->assertSeeInOrder(['Entradas y salidas con tag', 'XYZ-987', 'Nissan · NP300 · Blanco', '000123', 'Entró', 'Lector 1']);
+            ->assertSeeInOrder(['Entradas y salidas con tag', 'Personal', 'Nissan · NP300 · Blanco', 'XYZ-987', 'Persona Uno', '000123', 'Entró', 'Lector 1']);
         Livewire::test(Workspace::class, ['section' => 'people-events'])
             ->assertSee('Entradas y salidas de personas')->assertDontSee('Persona Uno')->assertDontSee('XYZ-987');
         $this->get('/dashboard')->assertRedirect('/vehicle-events');
@@ -418,13 +418,37 @@ class RfidTest extends TestCase
         $second = $service->assign('0400', $secondPerson->id, $vehicle->id, [], $this->actor);
 
         $component = Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
-            ->assertSeeInOrder(['ABC-123', 'Camioneta', 'Persona Uno, Persona Dos', '0100'])
-            ->assertSeeHtml('<br><small>Persona Uno, Persona Dos</small>');
+            ->assertSeeInOrder(['Personal', 'Camioneta', 'ABC-123', 'Persona Uno, Persona Dos', '0100'])
+            ->assertSeeHtml('<br><small>Persona: Persona Uno, Persona Dos</small>');
         foreach ([$first, $duplicate, $second] as $assignment) {
             $service->revoke($assignment->id);
         }
         $component->call('$refresh')->assertDontSee('Persona Uno')->assertDontSee('Persona Dos')
-            ->assertSeeInOrder(['ABC-123', 'Camioneta', '0100']);
+            ->assertSeeInOrder(['Personal', 'Camioneta', 'ABC-123', '0100'])
+            ->assertSeeHtml('<br><small></small>');
+    }
+
+    public function test_vehicle_events_show_company_number_and_unclassified_vehicles(): void
+    {
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'EM']);
+        $vehicles = [
+            Vehicle::create(['plate' => 'EMP-001', 'description' => 'Camión', 'ownership' => 'company', 'company_id' => $company->id, 'economic_number' => '0000']),
+            Vehicle::create(['plate' => 'EMP-002', 'description' => 'Camioneta', 'ownership' => 'company', 'company_id' => $company->id]),
+            Vehicle::create(['plate' => 'SIN-TIPO', 'description' => 'Importado']),
+        ];
+        foreach ($vehicles as $index => $vehicle) {
+            $tag = (string) (9100 + $index);
+            app(RfidService::class)->assignHikCentralVehicleTag($tag, $vehicle, $this->actor);
+            app(RecordMovement::class)->record($this->device, [
+                'serialNo' => $index + 1, 'time' => now()->addSeconds($index + 1)->toIso8601String(),
+                'major' => 5, 'minor' => 1, 'cardNo' => $tag,
+            ]);
+        }
+
+        Livewire::test(RecentEventsTable::class, ['showVehicles' => true])
+            ->assertSeeHtml('<strong>De la empresa</strong><br><small>Camión</small><br><small>Placa: EMP-001</small><br><small>Número económico: 0000</small>')
+            ->assertSeeHtml('<strong>De la empresa</strong><br><small>Camioneta</small><br><small>Placa: EMP-002</small><br><small></small>')
+            ->assertSeeHtml('<strong>Sin clasificar</strong><br><small>Importado</small><br><small>Placa: SIN-TIPO</small><br><small></small>');
     }
 
     public function test_vehicle_event_related_people_respect_company_access(): void
@@ -445,7 +469,7 @@ class RfidTest extends TestCase
 
         $operator = User::factory()->create()->assignRole('Operador');
         Livewire::actingAs($operator)->test(RecentEventsTable::class, ['showVehicles' => true])
-            ->assertSeeInOrder(['SHARED-1', 'Compartido', 'Responsable Alfa', '100'])
+            ->assertSeeInOrder(['Personal', 'Compartido', 'SHARED-1', 'Responsable Alfa', '100'])
             ->assertDontSee('Responsable Beta');
     }
 

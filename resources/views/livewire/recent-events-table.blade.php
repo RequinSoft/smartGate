@@ -7,7 +7,12 @@
                     <td>{{ \App\Support\Settings::local($movement->occurred_at, 'Y-m-d') }}<br><strong>{{ \App\Support\Settings::local($movement->occurred_at, 'H:i:s') }}</strong></td>
                     @if($showVehicles)
                         @php($responsibles = $movement->vehicle->assignments->pluck('person.name')->filter(fn ($name) => $name !== null)->uniqueStrict()->implode(', '))
-                        <td><strong>{{ $movement->vehicle->plate }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small>@if($responsibles !== '')<br><small>{{ $responsibles }}</small>@endif</td>
+                        @php($vehicleDetail = match ($movement->vehicle->ownership) {
+                            'company' => filled($movement->vehicle->economic_number) ? 'Número económico: '.$movement->vehicle->economic_number : '',
+                            'personal' => $responsibles !== '' ? 'Persona: '.$responsibles : '',
+                            default => '',
+                        })
+                        <td><strong>{{ \App\Models\Vehicle::OWNERSHIP_TYPES[$movement->vehicle->ownership] ?? 'Sin clasificar' }}</strong><br><small>{{ collect([$movement->vehicle->brand, $movement->vehicle->model, $movement->vehicle->color])->filter()->implode(' · ') ?: $movement->vehicle->description }}</small><br><small>Placa: {{ $movement->vehicle->plate }}</small><br><small>{{ $vehicleDetail }}</small></td>
                     @else
                         <td><strong>{{ $movement->person->name }}</strong><br><small>{{ $movement->person->employee_number }}{{ $movement->person->department ? ' · '.$movement->person->department : '' }}</small>@if($movement->vehicle)<br><small>{{ $movement->vehicle->plate }}</small>@endif</td>
                     @endif
