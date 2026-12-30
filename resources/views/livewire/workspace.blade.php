@@ -571,9 +571,10 @@
             <section class="card">
                 <h2>Pasos del día por empresa</h2>
                 <p class="muted small">Pasos de hoy ({{ $summary['date'] }}, {{ \App\Support\Settings::timezone() }}) según la empresa del dispositivo, agrupados como en los eventos de personas y vehículos. Se excluyen accesos denegados y pasos sin sentido determinado. Se actualiza cada 60 segundos.</p>
-                <div class="table-wrap"><table><thead><tr><th>Empresa</th><th>Nombre corto</th><th>Dispositivos</th><th>Entradas personas</th><th>Salidas personas</th><th>Entradas vehículos</th><th>Salidas vehículos</th></tr></thead><tbody>
-                    @forelse($summary['companies'] as $company)<tr wire:key="summary-company-{{ $loop->index }}"><td>{{ $company['name'] }}</td><td>{{ $company['short_name'] }}</td><td>{{ $company['devices'] }}</td><td><strong>{{ $company['events']['people']['entry'] }}</strong></td><td><strong>{{ $company['events']['people']['exit'] }}</strong></td><td><strong>{{ $company['events']['vehicles']['entry'] }}</strong></td><td><strong>{{ $company['events']['vehicles']['exit'] }}</strong></td></tr>
-                    @empty<tr><td colspan="7" class="empty">Registre empresas en Administrativos › Empresas y asígnelas a los dispositivos.</td></tr>@endforelse
+                <p class="muted small">Las personas dentro son una estimación basada en las áreas y sus lectores configurados, incluidos los movimientos de días anteriores. No se cuentan ubicaciones desconocidas; las lecturas omitidas pueden afectar el resultado.</p>
+                <div class="table-wrap"><table><thead><tr><th>Empresa</th><th>Nombre corto</th><th>Dispositivos</th><th>Personas dentro (estimadas)</th><th>Entradas personas</th><th>Salidas personas</th><th>Entradas vehículos</th><th>Salidas vehículos</th></tr></thead><tbody>
+                    @forelse($summary['companies'] as $company)<tr wire:key="summary-company-{{ $loop->index }}"><td>{{ $company['name'] }}</td><td>{{ $company['short_name'] }}</td><td>{{ $company['devices'] }}</td><td>{{ $company['people_inside'] === null ? 'Sin configurar' : $company['people_inside'] }}</td><td><strong>{{ $company['events']['people']['entry'] }}</strong></td><td><strong>{{ $company['events']['people']['exit'] }}</strong></td><td><strong>{{ $company['events']['vehicles']['entry'] }}</strong></td><td><strong>{{ $company['events']['vehicles']['exit'] }}</strong></td></tr>
+                    @empty<tr><td colspan="8" class="empty">Registre empresas en Administrativos › Empresas y asígnelas a los dispositivos.</td></tr>@endforelse
                 </tbody></table></div>
             </section>
         </div>

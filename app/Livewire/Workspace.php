@@ -6,6 +6,8 @@ use App\Jobs\PollDevice;
 use App\Jobs\ProvisionRfid;
 use App\Jobs\RunBackup;
 use App\Jobs\SyncHikCentral;
+use App\Models\Area;
+use App\Models\AreaReaderAssignment;
 use App\Models\Company;
 use App\Models\Device;
 use App\Models\DeviceReader;
@@ -20,6 +22,7 @@ use App\Models\RfidTag;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\ApplyGroupStatus;
+use App\Services\AreaOccupancy;
 use App\Services\BackupArchives;
 use App\Services\ExportHikCentralVehicle;
 use App\Services\HikCentralClient;
@@ -112,9 +115,9 @@ class Workspace extends Component
     ];
 
     public const MENU_GROUPS = [
-        'Panel' => ['summary', 'areas', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'],
+        'Panel' => ['summary', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'],
         'Operativos' => ['people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned', 'rfid'],
-        'Administrativos' => ['companies', 'devices', 'cameras', 'groups', 'users'],
+        'Administrativos' => ['companies', 'areas', 'devices', 'cameras', 'groups', 'users'],
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
         'Logs' => ['logs-hikcentral'],
         'Auditorías' => ['audit', 'audit-logins', 'audit-people', 'audit-vehicles', 'audit-companies', 'audit-devices', 'audit-groups', 'audit-rfid-tags', 'audit-rfid', 'audit-users', 'audit-roles'],
@@ -1928,6 +1931,13 @@ class Workspace extends Component
         $access = app(CompanyAccess::class);
         $companyIds = $access->companyIds($user);
         $events = app(RecentAccessPassages::class)->countsForDay($start->utc(), $start->addDay()->utc());
+        $areas = $access->constrain(Area::query(), 'areas.company_id', $user)->get();
+        $areaCounts = app(AreaOccupancy::class)->counts($areas, includeVehicles: false);
+        $configuredAreaIds = AreaReaderAssignment::whereIn('area_id', $areas->modelKeys())
+            ->whereNull('ended_at')->distinct()->pluck('area_id');
+        $configuredCompanies = $areas->whereIn('id', $configuredAreaIds)->pluck('company_id')->map(fn ($id) => (int) $id)->unique()->all();
+        $peopleInside = $areas->whereNull('parent_id')->groupBy('company_id')
+            ->map(fn ($roots) => $roots->sum(fn (Area $area) => $areaCounts[$area->id]['people']));
         $empty = ['people' => ['entry' => 0, 'exit' => 0], 'vehicles' => ['entry' => 0, 'exit' => 0]];
         $totals = $empty;
         foreach ($events as $counts) {
@@ -1939,10 +1949,14 @@ class Workspace extends Component
         }
         $companies = $access->constrain(Company::withCount(['devices' => fn ($query) => $access->constrain($query, 'devices.company_id', $user)]), 'companies.id', $user)
             ->orderBy('name')->get()
-            ->map(fn (Company $company) => ['name' => $company->name, 'short_name' => $company->short_name, 'devices' => $company->devices_count, 'events' => $events[$company->id] ?? $empty])
+            ->map(fn (Company $company) => [
+                'name' => $company->name, 'short_name' => $company->short_name, 'devices' => $company->devices_count,
+                'events' => $events[$company->id] ?? $empty,
+                'people_inside' => in_array((int) $company->id, $configuredCompanies, true) ? ($peopleInside[$company->id] ?? 0) : null,
+            ])
             ->all();
         if ($companyIds === null && (($unassigned = Device::whereNull('company_id')->count()) > 0 || isset($events[0]))) {
-            $companies[] = ['name' => 'Sin empresa', 'short_name' => '—', 'devices' => $unassigned, 'events' => $events[0] ?? $empty];
+            $companies[] = ['name' => 'Sin empresa', 'short_name' => '—', 'devices' => $unassigned, 'events' => $events[0] ?? $empty, 'people_inside' => null];
         }
 
         return [

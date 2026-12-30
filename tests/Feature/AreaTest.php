@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Livewire\AreaManager;
+use App\Livewire\Workspace;
 use App\Models\Area;
 use App\Models\AreaReaderAssignment;
 use App\Models\Company;
@@ -210,6 +211,61 @@ class AreaTest extends TestCase
         $this->assertSame(101, $counts[$root->id]['people']);
         $this->assertSame(101, $counts[$child->id]['people']);
         $this->assertSame(101, $counts[$leaf->id]['people']);
+    }
+
+    public function test_summary_shows_company_occupancy_without_double_counting_or_exposing_other_companies(): void
+    {
+        $alpha = Company::create(['name' => 'Alpha', 'short_name' => 'A']);
+        $beta = Company::create(['name' => 'Beta', 'short_name' => 'B']);
+        $noEvents = Company::create(['name' => 'Delta', 'short_name' => 'D']);
+        $empty = Company::create(['name' => 'Gamma', 'short_name' => 'G']);
+        $hidden = Company::create(['name' => 'Privada', 'short_name' => 'P']);
+        $root = Area::create(['name' => 'Principal', 'company_id' => $alpha->id]);
+        $child = Area::create(['name' => 'Interior', 'company_id' => $alpha->id, 'parent_id' => $root->id]);
+        $secondRoot = Area::create(['name' => 'Otro edificio', 'company_id' => $alpha->id]);
+        $betaArea = Area::create(['name' => 'Beta', 'company_id' => $beta->id]);
+        $hiddenArea = Area::create(['name' => 'Privada', 'company_id' => $hidden->id]);
+        $alphaDevice = Device::create(['name' => 'Alpha', 'model' => 'X', 'company_id' => $alpha->id]);
+        $betaDevice = Device::create(['name' => 'Beta', 'model' => 'X', 'company_id' => $beta->id]);
+        $hiddenDevice = Device::create(['name' => 'Privada', 'model' => 'X', 'company_id' => $hidden->id]);
+        $noEventsArea = Area::create(['name' => 'Sin movimientos', 'company_id' => $noEvents->id]);
+        $noEventsDevice = Device::create(['name' => 'Delta', 'model' => 'X', 'company_id' => $noEvents->id]);
+        $noEventsReader = DeviceReader::create(['device_id' => $noEventsDevice->id, 'external_id' => '1']);
+        AreaReaderAssignment::create(['area_id' => $noEventsArea->id, 'device_reader_id' => $noEventsReader->id, 'started_at' => '2025-12-30 00:00:00']);
+        $readers = [];
+        foreach ([$root, $child, $secondRoot, $betaArea, $hiddenArea] as $index => $area) {
+            $device = match ($area->company_id) {
+                $alpha->id => $alphaDevice, $beta->id => $betaDevice, default => $hiddenDevice,
+            };
+            $reader = DeviceReader::create(['device_id' => $device->id, 'external_id' => (string) $index, 'door_name' => $area->name]);
+            AreaReaderAssignment::create(['area_id' => $area->id, 'device_reader_id' => $reader->id, 'started_at' => '2025-12-30 00:00:00']);
+            $readers[] = $reader;
+        }
+        $person = Person::create(['name' => 'Persona', 'employee_number' => 'P1']);
+        $left = Person::create(['name' => 'Salió', 'employee_number' => 'P2']);
+        $other = Person::create(['name' => 'Otra', 'employee_number' => 'P3']);
+        $this->movement($readers[0], 'alpha-root', '2025-12-31 10:00:00', ['person_id' => $person->id]);
+        $this->movement($readers[1], 'alpha-child', '2025-12-31 10:01:00', ['person_id' => $person->id]);
+        $this->movement($readers[2], 'alpha-other', '2025-12-31 10:02:00', ['person_id' => $person->id]);
+        $this->movement($readers[2], 'alpha-denied', '2025-12-31 10:10:00', ['person_id' => $person->id, 'direction' => 'exit', 'event_type' => '197151']);
+        $this->movement($readers[1], 'left-entry', '2025-12-31 10:03:00', ['person_id' => $left->id, 'card_number' => '2']);
+        $this->movement($readers[0], 'left-exit', '2025-12-31 10:04:00', ['person_id' => $left->id, 'card_number' => '2', 'direction' => 'exit']);
+        $this->movement($readers[3], 'beta-entry', '2025-12-31 10:05:00', ['person_id' => $other->id, 'card_number' => '3']);
+        $this->movement($readers[4], 'hidden-entry', '2025-12-31 10:05:00', ['person_id' => $other->id, 'card_number' => '3']);
+        $role = Role::create(['name' => 'Consulta de resumen']);
+        $role->givePermissionTo('movements.view');
+        foreach ([$alpha, $beta, $noEvents, $empty] as $company) {
+            DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+        }
+        $user = User::factory()->create()->assignRole($role);
+
+        Livewire::actingAs($user)->test(Workspace::class, ['section' => 'summary'])
+            ->assertViewHas('summary', fn (array $summary) => array_column($summary['companies'], 'people_inside', 'name') === [
+                'Alpha' => 1, 'Beta' => 1, 'Delta' => 0, 'Gamma' => null,
+            ])
+            ->assertSee('Personas dentro (estimadas)')
+            ->assertSee('Sin configurar')
+            ->assertDontSee('Privada');
     }
 
     private function counts(): array

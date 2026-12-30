@@ -14,7 +14,7 @@ class AreaOccupancy
      * @param  Collection<int, Area>  $areas
      * @return array<int, array{people: int, vehicles: int}>
      */
-    public function counts(Collection $areas): array
+    public function counts(Collection $areas, bool $includeVehicles = true): array
     {
         $areas = $areas->keyBy('id');
         $counts = $areas->map(fn () => ['people' => 0, 'vehicles' => 0])->all();
@@ -24,7 +24,7 @@ class AreaOccupancy
         }
 
         $byReader = $assignments->groupBy('device_reader_id');
-        foreach (['people' => false, 'vehicles' => true] as $type => $vehicles) {
+        foreach ($includeVehicles ? ['people' => false, 'vehicles' => true] : ['people' => false] as $type => $vehicles) {
             $subjectColumn = $vehicles ? 'vehicle_id' : 'person_id';
             $query = Movement::whereIn('device_reader_id', $byReader->keys())
                 ->where('occurred_at', '>=', $assignments->min('started_at'))
