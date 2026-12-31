@@ -33,7 +33,7 @@ class AreaManager extends Component
 
     public function editArea(int $id): void
     {
-        Gate::authorize('devices.edit');
+        Gate::authorize('areas.edit');
         $area = app(CompanyAccess::class)->constrain(Area::query(), 'areas.company_id', auth()->user())->findOrFail($id);
         $this->resetErrorBag();
         $this->editingId = $area->id;
@@ -50,7 +50,7 @@ class AreaManager extends Component
 
     public function createArea(): void
     {
-        Gate::authorize('devices.edit');
+        Gate::authorize('areas.create');
         $this->validateFields();
         $access = app(CompanyAccess::class);
         $created = DB::transaction(function () use ($access): bool {
@@ -78,7 +78,7 @@ class AreaManager extends Component
 
     public function updateArea(): void
     {
-        Gate::authorize('devices.edit');
+        Gate::authorize('areas.edit');
         abort_if($this->editingId === null, 404);
         $this->validateFields();
         $access = app(CompanyAccess::class);
@@ -153,7 +153,7 @@ class AreaManager extends Component
 
     public function setReaderArea(int $readerId, string $areaId): void
     {
-        Gate::authorize('devices.edit');
+        Gate::authorize('areas.assign');
         $this->resetErrorBag('readerArea');
         if ($areaId !== '' && (! ctype_digit($areaId) || (int) $areaId < 1)) {
             $this->addError('readerArea', 'Seleccione un área válida.');
@@ -193,7 +193,7 @@ class AreaManager extends Component
 
     public function render()
     {
-        abort_unless(auth()->user()->canAny(['movements.view', 'devices.edit']), 403);
+        Gate::authorize('areas.view');
         $access = app(CompanyAccess::class);
         $user = auth()->user();
         $areas = $access->constrain(Area::with(['company', 'parent']), 'areas.company_id', $user)->orderBy('name')->orderBy('id')->get();
@@ -206,18 +206,19 @@ class AreaManager extends Component
                 }
             }
         } while (count($excluded) !== $previousCount);
-        $manage = Gate::allows('devices.edit');
-        $readers = $manage ? DeviceReader::with('device.company')
+        $manage = $user->canAny(['areas.create', 'areas.edit']);
+        $assign = Gate::allows('areas.assign');
+        $readers = $assign ? DeviceReader::with('device.company')
             ->whereHas('device', fn ($query) => $access->constrain($query, 'devices.company_id', $user))
             ->orderBy('device_id')->orderBy('id')->get() : collect();
 
         return view('livewire.area-manager', [
             'areas' => $areas,
             'parentOptions' => $areas->where('company_id', (int) $this->companyId)->whereNotIn('id', $excluded),
-            'counts' => Gate::allows('movements.view') ? app(AreaOccupancy::class)->counts($areas) : null,
+            'counts' => app(AreaOccupancy::class)->counts($areas),
             'companies' => $manage ? $access->constrain(Company::query(), 'companies.id', $user)->orderBy('name')->get() : collect(),
             'readers' => $readers,
-            'readerAreas' => $manage ? AreaReaderAssignment::whereIn('device_reader_id', $readers->modelKeys())
+            'readerAreas' => $assign ? AreaReaderAssignment::whereIn('device_reader_id', $readers->modelKeys())
                 ->whereNull('ended_at')->get()->keyBy('device_reader_id') : collect(),
         ]);
     }

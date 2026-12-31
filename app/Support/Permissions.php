@@ -19,9 +19,11 @@ class Permissions
 
     public const CAMERAS = ['cameras.view', 'cameras.create', 'cameras.edit', 'cameras.deactivate', 'cameras.reactivate', 'cameras.delete'];
 
+    public const AREAS = ['areas.view', 'areas.create', 'areas.edit', 'areas.assign'];
+
     public static function names(): array
     {
-        return array_values(array_unique([...self::EXISTING, ...array_merge(...array_values(self::LEGACY)), ...self::CAMERAS]));
+        return array_values(array_unique([...self::EXISTING, ...array_merge(...array_values(self::LEGACY)), ...self::CAMERAS, ...self::AREAS]));
     }
 
     public static function actionsForView(string $ability): array
@@ -40,7 +42,7 @@ class Permissions
     {
         return [
             'people' => 'Personal', 'vehicles' => 'Vehículos', 'rfid' => 'RFID y asignaciones',
-            'devices' => 'Dispositivos', 'cameras' => 'Cámaras', 'groups' => 'Grupos', 'companies' => 'Empresas',
+            'devices' => 'Dispositivos', 'areas' => 'Áreas', 'cameras' => 'Cámaras', 'groups' => 'Grupos', 'companies' => 'Empresas',
             'integrations' => 'HikCentral', 'settings' => 'Autorizaciones de configuración',
             'interfaceh' => 'API interfazH', 'users' => 'Usuarios', 'roles' => 'Roles',
             'backups' => 'Respaldos', 'smtp' => 'Correo SMTP', 'timezone' => 'Zona horaria',
@@ -50,6 +52,9 @@ class Permissions
 
     public static function label(string $permission): string
     {
+        if ($permission === 'areas.assign') {
+            return 'Asignar lectores';
+        }
         if ($permission === 'settings.integration') {
             return 'Autorizar configuración de HikCentral';
         }

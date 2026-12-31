@@ -70,7 +70,7 @@ class Workspace extends Component
 
     public const SECTIONS = [
         'summary' => ['Resumen', 'movements.view'],
-        'areas' => ['Áreas', ['movements.view', 'devices.edit']],
+        'areas' => ['Áreas', 'areas.view'],
         'people-events' => ['Eventos de personas', 'movements.view'],
         'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
         'people' => ['Personal', 'people.view'],

@@ -23,7 +23,7 @@ class SeederTest extends TestCase
         $this->assertDatabaseCount('roles', 3);
         $this->assertDatabaseCount('users', 0);
         $this->assertCount(count(Permissions::names()), Role::findByName('Administrador')->permissions);
-        $this->assertCount(3, Role::findByName('Auditor')->permissions);
+        $this->assertCount(4, Role::findByName('Auditor')->permissions);
     }
 
     public function test_admin_command_creates_the_first_visible_account_with_all_permissions(): void

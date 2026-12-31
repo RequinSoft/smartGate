@@ -2,7 +2,7 @@
     @if(session('status'))<div role="status" class="alert success">{{ session('status') }}</div>@endif
     @if($errors->any())<div role="alert" class="alert error"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
     <p class="muted">La ocupación es estimada a partir de lecturas autorizadas posteriores a la configuración de cada lector. No garantiza presencia física: puede haber lecturas perdidas o personas y vehículos con ubicación desconocida. Los totales de un área incluyen sus subáreas; los ocupantes de vehículos no se infieren.</p>
-    @can('devices.edit')
+    @if(($editingId && auth()->user()->can('areas.edit')) || (!$editingId && auth()->user()->can('areas.create')))
         <section class="card">
             <h2>{{ $editingId ? 'Editar área' : 'Crear área o subárea' }}</h2>
             <form wire:submit="{{ $editingId ? 'updateArea' : 'createArea' }}">
@@ -24,19 +24,19 @@
                 </div>
             </form>
         </section>
-    @endcan
+    @endif
     <section class="card">
         <h2>Áreas</h2>
         <div class="table-wrap"><table>
-            <thead><tr><th>Área</th><th>Área superior</th><th>Empresa</th>@if($counts !== null)<th>Personas estimadas</th><th>Vehículos estimados</th>@endif @can('devices.edit')<th>Acciones</th>@endcan</tr></thead>
+            <thead><tr><th>Área</th><th>Área superior</th><th>Empresa</th>@if($counts !== null)<th>Personas estimadas</th><th>Vehículos estimados</th>@endif @can('areas.edit')<th>Acciones</th>@endcan</tr></thead>
             <tbody>
                 @forelse($areas as $area)
-                    <tr wire:key="area-{{ $area->id }}"><td>{{ $area->name }}</td><td>{{ $area->parent?->name ?? '—' }}</td><td>{{ $area->company->name }}</td>@if($counts !== null)<td>{{ $counts[$area->id]['people'] }}</td><td>{{ $counts[$area->id]['vehicles'] }}</td>@endif @can('devices.edit')<td><button type="button" class="secondary" wire:click="editArea({{ $area->id }})">Editar</button></td>@endcan</tr>
-                @empty<tr><td colspan="{{ ($counts !== null ? 5 : 3) + (auth()->user()->can('devices.edit') ? 1 : 0) }}" class="empty">No hay áreas registradas.</td></tr>@endforelse
+                    <tr wire:key="area-{{ $area->id }}"><td>{{ $area->name }}</td><td>{{ $area->parent?->name ?? '—' }}</td><td>{{ $area->company->name }}</td>@if($counts !== null)<td>{{ $counts[$area->id]['people'] }}</td><td>{{ $counts[$area->id]['vehicles'] }}</td>@endif @can('areas.edit')<td><button type="button" class="secondary" wire:click="editArea({{ $area->id }})">Editar</button></td>@endcan</tr>
+                @empty<tr><td colspan="{{ ($counts !== null ? 5 : 3) + (auth()->user()->can('areas.edit') ? 1 : 0) }}" class="empty">No hay áreas registradas.</td></tr>@endforelse
             </tbody>
         </table></div>
     </section>
-    @can('devices.edit')
+    @can('areas.assign')
         <section class="card">
             <h2>Áreas de los lectores</h2>
             <p class="muted">Asigne un área de la misma empresa a cada lector de entrada y salida. Una entrada sitúa al identificador en esa área; una salida lo sitúa en el área superior o en el exterior si no tiene área superior. Configure el sentido y las parejas de lectores en Dispositivos; los dos lectores de una pareja deben tener la misma área para interpretar correctamente el paso. Los eventos anteriores a la asignación no se cuentan.</p>

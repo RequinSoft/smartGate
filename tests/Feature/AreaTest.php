@@ -47,7 +47,7 @@ class AreaTest extends TestCase
         $company = Company::create(['name' => 'Visible', 'short_name' => 'V']);
         $other = Company::create(['name' => 'Privada', 'short_name' => 'P']);
         $role = Role::create(['name' => 'Gestor']);
-        $role->givePermissionTo('devices.edit');
+        $role->givePermissionTo(['areas.create', 'areas.edit', 'areas.assign']);
         DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
         $user = User::factory()->create()->assignRole($role);
         $parent = Area::create(['name' => 'Principal', 'company_id' => $company->id]);
@@ -55,7 +55,7 @@ class AreaTest extends TestCase
         $device = Device::create(['name' => 'Puerta', 'model' => 'X', 'company_id' => $company->id]);
         $reader = DeviceReader::create(['device_id' => $device->id, 'external_id' => '1']);
 
-        $this->actingAs($user)->get('/areas')->assertOk()->assertSee('Principal')->assertDontSee('Reservada')->assertDontSee('Personas estimadas');
+        $this->actingAs($user)->get('/areas')->assertOk()->assertSee('Principal')->assertDontSee('Reservada')->assertSee('Personas estimadas');
         Livewire::actingAs($user)->test(AreaManager::class)
             ->set('name', 'Subárea')->set('companyId', (string) $company->id)->set('parentId', (string) $hidden->id)
             ->call('createArea')->assertHasErrors('parentId')
@@ -65,7 +65,7 @@ class AreaTest extends TestCase
         $this->assertDatabaseHas('areas', ['name' => 'Subárea', 'company_id' => $company->id, 'parent_id' => $parent->id]);
         $this->assertDatabaseHas('area_reader_assignments', ['device_reader_id' => $reader->id, 'area_id' => $parent->id, 'ended_at' => null]);
 
-        $viewer = User::factory()->create()->givePermissionTo('movements.view');
+        $viewer = User::factory()->create()->givePermissionTo('areas.view');
         Livewire::actingAs($viewer)->test(AreaManager::class)->call('createArea')->assertForbidden();
     }
 
@@ -163,7 +163,7 @@ class AreaTest extends TestCase
         $company = Company::create(['name' => 'Visible', 'short_name' => 'V']);
         $other = Company::create(['name' => 'Oculta', 'short_name' => 'O']);
         $role = Role::create(['name' => 'Consulta de áreas']);
-        $role->givePermissionTo(['movements.view', 'devices.edit']);
+        $role->givePermissionTo(['areas.view', 'areas.assign']);
         DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
         $user = User::factory()->create()->assignRole($role);
         $area = Area::create(['name' => 'Patio visible', 'company_id' => $company->id]);
@@ -362,14 +362,14 @@ class AreaTest extends TestCase
         $area = Area::create(['name' => 'Visible', 'company_id' => $company->id]);
         $hidden = Area::create(['name' => 'Oculta', 'company_id' => $other->id]);
         $role = Role::create(['name' => 'Editor']);
-        $role->givePermissionTo('devices.edit');
+        $role->givePermissionTo('areas.edit');
         DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
         $editor = User::factory()->create()->assignRole($role);
         Livewire::actingAs($editor)->test(AreaManager::class)->call('editArea', $hidden->id)->assertNotFound();
         Livewire::actingAs($editor)->test(AreaManager::class)->call('editArea', $area->id)
             ->set('companyId', (string) $other->id)->call('updateArea')->assertHasErrors('companyId');
         $this->assertSame($company->id, $area->fresh()->company_id);
-        $viewer = User::factory()->create()->givePermissionTo('movements.view');
+        $viewer = User::factory()->create()->givePermissionTo('areas.view');
         Livewire::actingAs($viewer)->test(AreaManager::class)->call('editArea', $area->id)->assertForbidden();
     }
 
@@ -402,6 +402,86 @@ class AreaTest extends TestCase
             DB::setDefaultConnection($previousConnection);
             DB::purge('area_migration_test');
         }
+    }
+
+    public function test_area_permissions_separate_read_create_edit_and_reader_assignment(): void
+    {
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'E']);
+        $area = Area::create(['name' => 'Patio', 'company_id' => $company->id]);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'X', 'company_id' => $company->id]);
+        $reader = DeviceReader::create(['device_id' => $device->id, 'external_id' => '1']);
+        foreach (['view', 'create', 'edit', 'assign'] as $action) {
+            $role = Role::create(['name' => 'Áreas '.$action]);
+            $role->givePermissionTo('areas.'.$action);
+            DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+            $user = User::factory()->create()->assignRole($role);
+            $this->assertTrue($user->can('areas.view'));
+            $this->assertFalse($user->can('devices.view'));
+            $this->assertFalse($user->can('movements.view'));
+            $page = $this->actingAs($user)->get('/areas')->assertOk()->assertSee('Personas estimadas');
+            foreach ([
+                'create' => 'wire:submit="createArea"',
+                'edit' => 'wire:click="editArea('.$area->id.')"',
+                'assign' => 'wire:change="setReaderArea('.$reader->id.', $event.target.value)"',
+            ] as $ability => $html) {
+                if ($action === $ability) {
+                    $page->assertSeeHtml($html);
+                } else {
+                    $page->assertDontSeeHtml($html);
+                }
+            }
+            if ($action !== 'create') {
+                Livewire::actingAs($user)->test(AreaManager::class)->call('createArea')->assertForbidden();
+            }
+            if ($action !== 'edit') {
+                Livewire::actingAs($user)->test(AreaManager::class)->call('editArea', $area->id)->assertForbidden();
+                Livewire::actingAs($user)->test(AreaManager::class)->call('updateArea')->assertForbidden();
+            }
+            if ($action !== 'assign') {
+                Livewire::actingAs($user)->test(AreaManager::class)->call('setReaderArea', $reader->id, (string) $area->id)->assertForbidden();
+            } else {
+                Livewire::actingAs($user)->test(AreaManager::class)->call('setReaderArea', $reader->id, (string) $area->id)->assertHasNoErrors();
+            }
+        }
+        $legacy = User::factory()->create()->givePermissionTo(['devices.edit', 'movements.view']);
+        $this->actingAs($legacy)->get('/areas')->assertForbidden();
+    }
+
+    public function test_area_permission_migration_preserves_existing_role_and_direct_grants(): void
+    {
+        $editorRole = Role::create(['name' => 'Edición anterior'])->givePermissionTo(['devices.edit', 'vehicles.view']);
+        $viewerRole = Role::create(['name' => 'Consulta anterior'])->givePermissionTo('movements.view');
+        $direct = User::factory()->create()->givePermissionTo('devices.edit');
+        $exporter = User::factory()->create()->givePermissionTo('reports.export');
+        $migration = require database_path('migrations/2026_12_31_000003_add_area_permissions.php');
+        $migration->up();
+        $migration->up();
+
+        $editor = User::factory()->create()->assignRole($editorRole);
+        $viewer = User::factory()->create()->assignRole($viewerRole);
+        foreach (['areas.view', 'areas.create', 'areas.edit', 'areas.assign'] as $permission) {
+            $this->assertTrue($editor->can($permission));
+            $this->assertTrue($direct->fresh()->can($permission));
+        }
+        $this->assertTrue($editor->can('vehicles.view'));
+        $this->assertTrue($viewer->can('areas.view'));
+        $this->assertFalse($viewer->can('areas.edit'));
+        $this->assertTrue($exporter->fresh()->can('areas.view'));
+        $this->assertFalse($exporter->fresh()->can('areas.assign'));
+        $this->assertSame(4, DB::table('role_has_permissions')->where('role_id', $editorRole->id)
+            ->whereIn('permission_id', DB::table('permissions')->where('name', 'like', 'areas.%')->select('id'))->count());
+    }
+
+    public function test_area_permissions_can_be_assigned_from_the_role_editor(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'users'])
+            ->call('createRole')->assertSeeHtml('<legend>Áreas</legend>')->assertSee('Asignar lectores')
+            ->set('roleName', 'Lector de áreas')->set('rolePermissions', ['areas.view'])
+            ->call('saveRole')->assertHasNoErrors();
+        $user = User::factory()->create()->assignRole('Lector de áreas');
+        $this->actingAs($user)->get('/areas')->assertOk();
+        $this->get('/devices')->assertForbidden();
     }
 
     private function counts(): array

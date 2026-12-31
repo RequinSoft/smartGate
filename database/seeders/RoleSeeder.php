@@ -19,8 +19,8 @@ class RoleSeeder extends Seeder
         }
         foreach ([
             'Administrador' => $permissions,
-            'Operador' => [...Permissions::LEGACY['people.manage'], ...Permissions::LEGACY['vehicles.manage'], ...Permissions::LEGACY['rfid.manage'], 'movements.view'],
-            'Auditor' => ['movements.view', 'reports.export', 'audit.view'],
+            'Operador' => [...Permissions::LEGACY['people.manage'], ...Permissions::LEGACY['vehicles.manage'], ...Permissions::LEGACY['rfid.manage'], 'movements.view', 'areas.view'],
+            'Auditor' => ['movements.view', 'reports.export', 'audit.view', 'areas.view'],
         ] as $name => $grants) {
             Role::findOrCreate($name, 'web')->syncPermissions($grants);
         }
