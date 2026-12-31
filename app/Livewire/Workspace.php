@@ -71,6 +71,7 @@ class Workspace extends Component
     public const SECTIONS = [
         'summary' => ['Resumen', 'movements.view'],
         'areas' => ['Áreas', 'areas.view'],
+        'areas-dashboard' => ['Dashboard por áreas', 'areas.view'],
         'people-events' => ['Eventos de personas', 'movements.view'],
         'vehicle-events' => ['Eventos de vehículos', 'movements.view'],
         'people' => ['Personal', 'people.view'],
@@ -115,7 +116,7 @@ class Workspace extends Component
     ];
 
     public const MENU_GROUPS = [
-        'Panel' => ['summary', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'],
+        'Panel' => ['summary', 'areas-dashboard', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'],
         'Operativos' => ['people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'rfid-tags', 'rfid-tags-people', 'rfid-tags-vehicles', 'rfid-tags-unassigned', 'rfid'],
         'Administrativos' => ['companies', 'areas', 'devices', 'cameras', 'groups', 'users'],
         'Configuración' => ['backups', 'smtp', 'timezone', 'integrations', 'interfaceh'],
@@ -127,6 +128,7 @@ class Workspace extends Component
     public const MENU_ICONS = [
         'summary' => 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
         'areas' => 'M3 3h18v18H3zM3 10h10V3m0 7v11m0-5h8',
+        'areas-dashboard' => 'M3 3v18h18M8 17v-6m5 6V7m5 10v-9',
         'people-events' => 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M3 15h3m12 0h3',
         'vehicle-events' => 'M5 13h14l-2-5H7l-2 5Zm0 0v4h14v-4M7 17v2m10-2v2M2 10h3m14 0h3',
         'people' => 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.5a4 4 0 0 1 0 7.75M20 21v-2a4 4 0 0 0-3-3.87',
@@ -1888,6 +1890,7 @@ class Workspace extends Component
                     ->orderBy('devices.name')->orderBy('device_readers.door_name')->orderBy('device_readers.external_id')->select('device_readers.*')->get()
                 : collect(),
             'summary' => $this->section === 'summary' ? $this->summary() : null,
+            'areaDashboard' => $this->section === 'areas-dashboard' ? $this->areaDashboard() : null,
             'companies' => in_array($this->section, ['devices', 'people', 'vehicles', 'personal-vehicles', 'company-vehicles', 'inactive-vehicles', 'rfid-tags', 'rfid-tags-unassigned', 'users']) ? $access->constrain(Company::query(), 'companies.id', $user)->orderBy('name')->get(['id', 'name', 'short_name']) : collect(),
             'companyHikcentralGroups' => $this->section === 'companies' && $this->showCompanyModal && $user->hasRole('Administrador')
                 ? Group::whereNotNull('hikcentral_index_code')
@@ -1990,6 +1993,52 @@ class Workspace extends Component
             'date' => $start->format('Y-m-d'),
             'events_today' => $totals,
             'companies' => $companies,
+        ];
+    }
+
+    /**
+     * Estimated occupancy by company and root area, with subareas in tree order.
+     */
+    private function areaDashboard(): array
+    {
+        // Livewire polls call render() without mount(), so the permission is checked again.
+        self::authorizeSection('areas-dashboard');
+        $areas = app(CompanyAccess::class)->constrain(Area::with('company'), 'areas.company_id', auth()->user())
+            ->orderBy('name')->orderBy('id')->get();
+        $counts = app(AreaOccupancy::class)->counts($areas);
+        $children = $areas->groupBy(fn (Area $area) => (int) $area->parent_id);
+        $configured = [];
+        foreach (AreaReaderAssignment::whereIn('area_id', $areas->modelKeys())->whereNull('ended_at')->distinct()->pluck('area_id') as $id) {
+            for ($area = $areas->find($id); $area !== null; $area = $areas->find($area->parent_id)) {
+                $configured[$area->id] = true;
+            }
+        }
+        $row = fn (Area $area, int $depth) => [
+            'id' => $area->id, 'name' => $area->name, 'depth' => $depth,
+            'configured' => isset($configured[$area->id]), ...$counts[$area->id],
+        ];
+        $descendants = function (Area $parent, int $depth) use (&$descendants, $children, $row): array {
+            $rows = [];
+            foreach ($children->get($parent->id, []) as $area) {
+                array_push($rows, $row($area, $depth), ...$descendants($area, $depth + 1));
+            }
+
+            return $rows;
+        };
+        $companies = $children->get(0, collect())->groupBy('company_id')
+            ->map(function ($roots) use ($row, $descendants): array {
+                $cards = $roots->map(fn (Area $area) => [...$row($area, 0), 'subareas' => $descendants($area, 1)])->values();
+
+                return [
+                    'id' => $roots->first()->company_id, 'name' => $roots->first()->company->name,
+                    'people' => $cards->sum('people'), 'vehicles' => $cards->sum('vehicles'), 'areas' => $cards->all(),
+                ];
+            })->sortBy('name')->values();
+
+        return [
+            'people' => $companies->sum('people'),
+            'vehicles' => $companies->sum('vehicles'),
+            'companies' => $companies->all(),
         ];
     }
 

@@ -13,6 +13,40 @@
 
     @if($section === 'areas')
         <livewire:area-manager />
+    @elseif($section === 'areas-dashboard')
+        <div wire:poll.60s>
+            <p class="muted">Ocupación estimada a partir de las lecturas en los lectores asignados a cada área; no garantiza presencia física. Los totales incluyen las subáreas y los ocupantes de vehículos no se cuentan como personas. Se actualiza cada 60 segundos.</p>
+            <div class="stats summary-stats">
+                <section class="card"><span>Personas dentro (estimadas)</span><strong>{{ $areaDashboard['people'] }}</strong></section>
+                <section class="card"><span>Vehículos dentro (estimados)</span><strong>{{ $areaDashboard['vehicles'] }}</strong></section>
+            </div>
+            @forelse($areaDashboard['companies'] as $company)
+                <div wire:key="area-dashboard-company-{{ $company['id'] }}">
+                    <h2>{{ $company['name'] }} <span class="muted small">{{ $company['people'] }} personas · {{ $company['vehicles'] }} vehículos</span></h2>
+                    <div class="area-grid">
+                        @foreach($company['areas'] as $area)
+                            <section class="card" wire:key="area-dashboard-{{ $area['id'] }}">
+                                <h3>{{ $area['name'] }}</h3>
+                                <div class="area-figures">
+                                    <div><strong>{{ $area['people'] }}</strong><span class="muted small">Personas</span></div>
+                                    <div><strong>{{ $area['vehicles'] }}</strong><span class="muted small">Vehículos</span></div>
+                                </div>
+                                @unless($area['configured'])<p class="muted small">Sin lectores configurados</p>@endunless
+                                @if($area['subareas'])
+                                    <table><thead><tr><th>Subárea</th><th>Personas</th><th>Vehículos</th></tr></thead><tbody>
+                                        @foreach($area['subareas'] as $subarea)
+                                            <tr wire:key="area-dashboard-{{ $subarea['id'] }}"><td style="padding-left: {{ $subarea['depth'] * 12 }}px">{{ $subarea['name'] }}@unless($subarea['configured'])<small class="muted"> · sin lectores</small>@endunless</td><td>{{ $subarea['people'] }}</td><td>{{ $subarea['vehicles'] }}</td></tr>
+                                        @endforeach
+                                    </tbody></table>
+                                @endif
+                            </section>
+                        @endforeach
+                    </div>
+                </div>
+            @empty
+                <section class="card"><p class="empty">No hay áreas registradas. Créelas en Administrativos › Áreas.</p></section>
+            @endforelse
+        </div>
     @elseif($section === 'inactive-summary')
         <div class="stats">
             @isset($inactiveSummary['rfid'])

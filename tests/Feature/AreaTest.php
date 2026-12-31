@@ -245,6 +245,33 @@ class AreaTest extends TestCase
         $this->assertSame(101, $counts[$leaf->id]['people']);
     }
 
+    public function test_area_dashboard_nests_subarea_totals_and_hides_other_companies(): void
+    {
+        $this->actingAs(User::factory()->create()->assignRole('Administrador'));
+        $company = Company::create(['name' => 'Visible', 'short_name' => 'V']);
+        $hidden = Company::create(['name' => 'Oculta', 'short_name' => 'O']);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'X', 'company_id' => $company->id]);
+        $reader = DeviceReader::create(['device_id' => $device->id, 'external_id' => '1']);
+        $root = Area::create(['name' => 'Planta', 'company_id' => $company->id]);
+        $child = Area::create(['name' => 'Almacén', 'company_id' => $company->id, 'parent_id' => $root->id]);
+        Area::create(['name' => 'Bodega secreta', 'company_id' => $hidden->id]);
+        Livewire::test(AreaManager::class)->call('setReaderArea', $reader->id, (string) $child->id);
+        $person = Person::create(['name' => 'Persona', 'employee_number' => '1']);
+        $this->movement($reader, 'dashboard-entry', '2026-01-01 10:01:00', ['person_id' => $person->id, 'card_number' => '1']);
+        Carbon::setTestNow('2026-01-01 10:02:00');
+        $role = Role::create(['name' => 'Consulta de áreas']);
+        $role->givePermissionTo('areas.view');
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+        $user = User::factory()->create()->assignRole($role);
+
+        $this->actingAs($user)->get('/areas-dashboard')->assertOk()->assertSee('Planta')->assertSee('Almacén')->assertDontSee('Bodega secreta');
+        Livewire::actingAs($user)->test(Workspace::class, ['section' => 'areas-dashboard'])
+            ->assertViewHas('areaDashboard', fn (array $dashboard) => $dashboard['people'] === 1
+                && $dashboard['companies'][0]['areas'][0]['people'] === 1
+                && $dashboard['companies'][0]['areas'][0]['subareas'][0]['people'] === 1);
+        $this->actingAs(User::factory()->create())->get('/areas-dashboard')->assertForbidden();
+    }
+
     public function test_summary_shows_company_occupancy_without_double_counting_or_exposing_other_companies(): void
     {
         $alpha = Company::create(['name' => 'Alpha', 'short_name' => 'A']);

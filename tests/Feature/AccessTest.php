@@ -460,7 +460,7 @@ class AccessTest extends TestCase
     public function test_devices_belong_to_a_company_and_summary_counts_todays_events_per_company(): void
     {
         $admin = User::factory()->create()->assignRole('Administrador');
-        $this->assertSame(['summary', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'], Workspace::menuGroupsFor($admin)['Panel']);
+        $this->assertSame(['summary', 'areas-dashboard', 'people-events', 'vehicle-events', 'movements', 'movements-people', 'movements-vehicles'], Workspace::menuGroupsFor($admin)['Panel']);
         $this->assertContains('areas', Workspace::menuGroupsFor($admin)['Administrativos']);
         $devices = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'devices'])
             ->set('name', 'Manual')->set('model', 'DS-K1T341CMFW')->set('baseUrl', 'https://192.0.2.10')
