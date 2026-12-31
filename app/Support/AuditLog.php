@@ -115,7 +115,7 @@ class AuditLog
         $tagIds = app(CompanyAccess::class)->constrainRfidTags(RfidTag::query(), $user)->select('rfid_tags.id');
         $deviceReaderIds = DeviceReader::whereHas('device', fn (Builder $devices) => $devices->whereIn('devices.company_id', $companyIds))->select('device_readers.id');
         $areaIds = Area::whereIn('company_id', $companyIds)->select('areas.id');
-        $readerAssignmentIds = AreaReaderAssignment::whereIn('area_id', $areaIds)->select('area_reader_assignments.id');
+        $readerAssignmentIds = AreaReaderAssignment::whereIn('company_id', $companyIds)->select('area_reader_assignments.id');
         $roleIds = Role::query()->whereIn('id', $allowedRoleIds)->whereNotIn('id', $unallowedRoleIds)->select('roles.id');
 
         if ($section === 'audit') {

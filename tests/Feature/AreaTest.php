@@ -17,8 +17,10 @@ use App\Services\AreaOccupancy;
 use App\Support\AuditLog;
 use Carbon\Carbon;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -266,6 +268,140 @@ class AreaTest extends TestCase
             ->assertSee('Personas dentro (estimadas)')
             ->assertSee('Sin configurar')
             ->assertDontSee('Privada');
+    }
+
+    public function test_editing_area_recalculates_occupancy_and_rejects_cycles_and_cross_company_parents(): void
+    {
+        $this->actingAs(User::factory()->create()->assignRole('Administrador'));
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'E']);
+        $other = Company::create(['name' => 'Otra', 'short_name' => 'O']);
+        $root = Area::create(['name' => 'Raíz', 'company_id' => $company->id]);
+        $secondRoot = Area::create(['name' => 'Otra raíz', 'company_id' => $company->id]);
+        $child = Area::create(['name' => 'Subárea', 'company_id' => $company->id, 'parent_id' => $root->id]);
+        $leaf = Area::create(['name' => 'Interior', 'company_id' => $company->id, 'parent_id' => $child->id]);
+        $foreign = Area::create(['name' => 'Ajena', 'company_id' => $other->id]);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'X', 'company_id' => $company->id]);
+        $reader = DeviceReader::create(['device_id' => $device->id, 'external_id' => '1']);
+        $person = Person::create(['name' => 'Persona', 'employee_number' => 'P1']);
+        $component = Livewire::test(AreaManager::class)
+            ->call('setReaderArea', $reader->id, (string) $leaf->id);
+        $this->movement($reader, 'entry', '2026-01-01 10:01:00', ['person_id' => $person->id]);
+        Carbon::setTestNow('2026-01-01 10:02:00');
+        $this->assertSame(1, $this->counts()[$root->id]['people']);
+
+        $component->call('editArea', $child->id)->assertSee('Editar área')
+            ->set('name', '  Renombrada  ')->set('parentId', (string) $secondRoot->id)
+            ->call('updateArea')->assertHasNoErrors()->assertSee('Área actualizada.');
+        $this->assertDatabaseHas('areas', ['id' => $child->id, 'name' => 'Renombrada', 'parent_id' => $secondRoot->id]);
+        $this->assertSame(0, $this->counts()[$root->id]['people']);
+        $this->assertSame(1, $this->counts()[$secondRoot->id]['people']);
+        $component->call('editArea', $secondRoot->id)
+            ->set('parentId', (string) $leaf->id)->call('updateArea')->assertHasErrors('parentId')
+            ->set('parentId', (string) $secondRoot->id)->call('updateArea')->assertHasErrors('parentId')
+            ->set('parentId', (string) $foreign->id)->call('updateArea')->assertHasErrors('parentId')
+            ->set('companyId', (string) $other->id)->call('updateArea')->assertHasErrors('companyId');
+        $this->assertNull($secondRoot->fresh()->parent_id);
+        $this->assertSame($company->id, $secondRoot->fresh()->company_id);
+    }
+
+    public function test_company_change_requires_unassigned_leaf_and_preserves_scoped_history(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $this->actingAs($admin);
+        $first = Company::create(['name' => 'Primera', 'short_name' => 'A']);
+        $second = Company::create(['name' => 'Segunda', 'short_name' => 'B']);
+        $area = Area::create(['name' => 'Patio', 'company_id' => $first->id]);
+        $firstDevice = Device::create(['name' => 'Primera puerta', 'model' => 'X', 'company_id' => $first->id]);
+        $secondDevice = Device::create(['name' => 'Segunda puerta', 'model' => 'X', 'company_id' => $second->id]);
+        $firstReader = DeviceReader::create(['device_id' => $firstDevice->id, 'external_id' => '1']);
+        $secondReader = DeviceReader::create(['device_id' => $secondDevice->id, 'external_id' => '1']);
+        $person = Person::create(['name' => 'Persona', 'employee_number' => 'P1']);
+        $component = Livewire::test(AreaManager::class)->call('setReaderArea', $firstReader->id, (string) $area->id);
+        $oldAssignment = AreaReaderAssignment::where('device_reader_id', $firstReader->id)->sole();
+        $this->movement($firstReader, 'first-entry', '2026-01-01 10:01:00', ['person_id' => $person->id]);
+        Carbon::setTestNow('2026-01-01 10:02:00');
+        $component->call('editArea', $area->id)->set('companyId', (string) $second->id)
+            ->call('updateArea')->assertHasErrors('companyId');
+        $this->assertSame($first->id, $area->fresh()->company_id);
+        Carbon::setTestNow('2026-01-01 10:03:00');
+        $component->call('setReaderArea', $firstReader->id, '')->call('updateArea')->assertHasNoErrors();
+        $this->assertSame($second->id, $area->fresh()->company_id);
+        $this->assertSame($first->id, $oldAssignment->fresh()->company_id);
+        $this->assertSame(0, $this->counts()[$area->id]['people']);
+        $this->assertDatabaseHas('movements', ['external_id' => 'first-entry', 'person_id' => $person->id]);
+        Livewire::test(Workspace::class, ['section' => 'companies'])->call('deleteCompany', $first->id)->assertHasErrors('company');
+        $this->assertDatabaseHas('companies', ['id' => $first->id]);
+
+        $oldRole = Role::create(['name' => 'Auditor anterior']);
+        $newRole = Role::create(['name' => 'Auditor nuevo']);
+        DB::table('company_role')->insert([
+            ['company_id' => $first->id, 'role_id' => $oldRole->id],
+            ['company_id' => $second->id, 'role_id' => $newRole->id],
+        ]);
+        $oldUser = User::factory()->create()->assignRole($oldRole);
+        $newUser = User::factory()->create()->assignRole($newRole);
+        $this->assertTrue(AuditLog::query('audit-devices', $oldUser)->where('subject_type', AreaReaderAssignment::class)->where('subject_id', $oldAssignment->id)->exists());
+        $this->assertFalse(AuditLog::query('audit-devices', $newUser)->where('subject_type', AreaReaderAssignment::class)->where('subject_id', $oldAssignment->id)->exists());
+
+        $component->call('setReaderArea', $secondReader->id, (string) $area->id);
+        $this->movement($secondReader, 'second-entry', '2026-01-01 10:04:00', ['person_id' => $person->id]);
+        Carbon::setTestNow('2026-01-01 10:05:00');
+        $this->assertSame(1, $this->counts()[$area->id]['people']);
+        $component->call('setReaderArea', $secondReader->id, '')
+            ->call('editArea', $area->id)->set('companyId', (string) $first->id)
+            ->call('updateArea')->assertHasNoErrors()
+            ->call('setReaderArea', $firstReader->id, (string) $area->id)->assertHasNoErrors();
+        $this->assertSame($first->id, $area->fresh()->company_id);
+        $this->assertSame(0, $this->counts()[$area->id]['people']);
+    }
+
+    public function test_editing_areas_requires_permission_and_access_to_both_companies(): void
+    {
+        $company = Company::create(['name' => 'Visible', 'short_name' => 'V']);
+        $other = Company::create(['name' => 'Oculta', 'short_name' => 'O']);
+        $area = Area::create(['name' => 'Visible', 'company_id' => $company->id]);
+        $hidden = Area::create(['name' => 'Oculta', 'company_id' => $other->id]);
+        $role = Role::create(['name' => 'Editor']);
+        $role->givePermissionTo('devices.edit');
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+        $editor = User::factory()->create()->assignRole($role);
+        Livewire::actingAs($editor)->test(AreaManager::class)->call('editArea', $hidden->id)->assertNotFound();
+        Livewire::actingAs($editor)->test(AreaManager::class)->call('editArea', $area->id)
+            ->set('companyId', (string) $other->id)->call('updateArea')->assertHasErrors('companyId');
+        $this->assertSame($company->id, $area->fresh()->company_id);
+        $viewer = User::factory()->create()->givePermissionTo('movements.view');
+        Livewire::actingAs($viewer)->test(AreaManager::class)->call('editArea', $area->id)->assertForbidden();
+    }
+
+    public function test_migration_retains_the_original_company_on_existing_assignments(): void
+    {
+        config(['database.connections.area_migration_test' => [
+            'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true,
+        ]]);
+        $previousConnection = DB::getDefaultConnection();
+        $previousSchema = Schema::getFacadeRoot();
+        DB::setDefaultConnection('area_migration_test');
+        Schema::swap(DB::connection('area_migration_test')->getSchemaBuilder());
+        try {
+            Schema::create('companies', fn (Blueprint $table) => $table->id());
+            Schema::create('device_readers', fn (Blueprint $table) => $table->id());
+            $initial = require database_path('migrations/2026_12_31_000001_create_areas.php');
+            $initial->up();
+            DB::table('companies')->insert(['id' => 1]);
+            DB::table('device_readers')->insert(['id' => 1]);
+            DB::table('areas')->insert(['id' => 1, 'company_id' => 1, 'name' => 'Patio']);
+            DB::table('area_reader_assignments')->insert([
+                'id' => 1, 'area_id' => 1, 'device_reader_id' => 1, 'started_at' => '2026-01-01 10:00:00',
+            ]);
+            $migration = require database_path('migrations/2026_12_31_000002_preserve_area_company_history.php');
+            $migration->up();
+            $this->assertSame(1, DB::table('area_reader_assignments')->where('id', 1)->value('company_id'));
+            $this->assertSame(0, DB::table('areas')->where('id', 1)->value('occupancy_after_assignment_id'));
+        } finally {
+            Schema::swap($previousSchema);
+            DB::setDefaultConnection($previousConnection);
+            DB::purge('area_migration_test');
+        }
     }
 
     private function counts(): array

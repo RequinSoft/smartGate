@@ -18,7 +18,9 @@ class AreaOccupancy
     {
         $areas = $areas->keyBy('id');
         $counts = $areas->map(fn () => ['people' => 0, 'vehicles' => 0])->all();
-        $assignments = AreaReaderAssignment::whereIn('area_id', $areas->keys())->orderBy('started_at')->orderBy('id')->get();
+        $assignments = AreaReaderAssignment::whereIn('area_id', $areas->keys())->orderBy('started_at')->orderBy('id')->get()
+            ->filter(fn (AreaReaderAssignment $assignment) => (int) $assignment->company_id === (int) $areas[$assignment->area_id]->company_id
+                && $assignment->id > $areas[$assignment->area_id]->occupancy_after_assignment_id);
         if ($assignments->isEmpty()) {
             return $counts;
         }

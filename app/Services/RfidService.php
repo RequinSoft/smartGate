@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Support\CompanyAccess;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 class RfidService
@@ -30,6 +31,50 @@ class RfidService
     public function assignHikCentralVehicleTag(string $number, Vehicle $vehicle, User $actor): RfidAssignment
     {
         return $this->assignTag($number, null, $vehicle->id, [], $actor, null, true, false);
+    }
+
+    public function setVehicleResponsible(Vehicle $vehicle, int $personId, User $actor): void
+    {
+        DB::transaction(function () use ($vehicle, $personId, $actor): void {
+            Gate::forUser($actor)->authorize('vehicles.edit');
+            $access = app(CompanyAccess::class);
+            $vehicle = $access->constrainVehicles(Vehicle::lockForUpdate(), $actor)->findOrFail($vehicle->id);
+            if (! $vehicle->isPersonal()) {
+                throw ValidationException::withMessages(['vehicleResponsibleId' => 'Solo los vehículos personales tienen una persona responsable.']);
+            }
+            $assignments = $vehicle->assignments()->whereNull('revoked_at')->with('tag')->lockForUpdate()->get();
+            $changes = $assignments->filter(fn (RfidAssignment $assignment) => $assignment->person_id !== $personId);
+            if ($assignments->isNotEmpty() && $changes->isEmpty()) {
+                return;
+            }
+            Gate::forUser($actor)->authorize('rfid.assign');
+            $person = $access->constrain(Person::lockForUpdate(), 'people.company_id', $actor)->find($personId);
+            if (! $person || ! $person->active) {
+                throw ValidationException::withMessages(['vehicleResponsibleId' => 'Seleccione una persona activa de una empresa autorizada.']);
+            }
+            if ($assignments->isEmpty()) {
+                throw ValidationException::withMessages(['vehicleResponsibleId' => 'El vehículo no tiene una asignación RFID vigente. Asígnele primero un RFID.']);
+            }
+            foreach ($changes as $assignment) {
+                if (($assignment->person_id !== null && ! $access->constrainAssignments(RfidAssignment::query(), $actor)->whereKey($assignment->id)->exists())
+                    || ! $access->constrainRfidTags(RfidTag::query(), $actor)->whereKey($assignment->rfid_tag_id)->exists()) {
+                    throw ValidationException::withMessages(['vehicleResponsibleId' => 'El vehículo tiene asignaciones RFID de otra empresa.']);
+                }
+                if ($assignment->provisionings()->exists()) {
+                    throw ValidationException::withMessages(['vehicleResponsibleId' => 'El RFID tiene envíos registrados a equipos. Cambie su responsable mediante revocación y nueva asignación en RFID.']);
+                }
+            }
+            foreach ($changes as $assignment) {
+                $this->revoke($assignment->id);
+            }
+            foreach ($changes as $assignment) {
+                try {
+                    $this->assign($assignment->tag->number, $person->id, $vehicle->id, [], $actor);
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages(['vehicleResponsibleId' => array_merge(...array_values($exception->errors()))]);
+                }
+            }
+        });
     }
 
     private function assignTag(string $number, ?int $personId, ?int $vehicleId, array $deviceIds, User $actor, ?array $expectedHikcentralIdentity, bool $hikcentralVehicleOnly, bool $requireAvailableVehicle): RfidAssignment

@@ -244,6 +244,8 @@ class Workspace extends Component
 
     public string $vehicleCompanyId = '';
 
+    public string $vehicleResponsibleId = '';
+
     public string $rfidCompanyId = '';
 
     /** Company chosen per pending HikCentral device when more than one company exists. */
@@ -542,7 +544,7 @@ class Workspace extends Component
 
     public function resetForm(): void
     {
-        $this->reset(['editingId', 'name', 'companyShortName', 'companyHikcentralGroupIds', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleEconomicNumber', 'vehicleYear', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'personCompanyManaged', 'vehicleCompanyId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
+        $this->reset(['editingId', 'name', 'companyShortName', 'companyHikcentralGroupIds', 'number', 'department', 'active', 'plate', 'vehicleBrand', 'vehicleModel', 'vehicleVersion', 'vehicleColor', 'vehicleEconomicNumber', 'vehicleYear', 'vehicleOwnership', 'vehicleRfidId', 'currentVehicleRfidNumber', 'description', 'vehiclePhoto', 'currentVehiclePhotoPath', 'personId', 'personSearch', 'vehicleId', 'deviceIds', 'model', 'baseUrl', 'username', 'password', 'location', 'direction', 'companyId', 'personCompanyId', 'personCompanyManaged', 'vehicleCompanyId', 'vehicleResponsibleId', 'rfidCompanyId', 'readEnabled', 'writeEnabled', 'email', 'role']);
         $this->resetValidation();
     }
 
@@ -650,12 +652,22 @@ class Workspace extends Component
     {
         Gate::authorize('companies.delete');
         abort_unless(auth()->user()->hasRole('Administrador'), 403);
-        DB::transaction(function () use ($id): void {
+        $deleted = DB::transaction(function () use ($id): bool {
             $company = app(CompanyAccess::class)->constrain(Company::lockForUpdate(), 'companies.id', auth()->user())->findOrFail($id);
+            if (AreaReaderAssignment::where('company_id', $company->id)->exists()) {
+                return false;
+            }
             $groupCodes = $company->hikcentralGroups()->pluck('hikcentral_index_code');
             $company->delete();
             $groupCodes->each(fn ($code) => app(HikCentralCompanyAssignment::class)->reconcile($code));
+
+            return true;
         });
+        if (! $deleted) {
+            $this->addError('company', 'No se puede eliminar una empresa con historial de lectores asignados a áreas.');
+
+            return;
+        }
         $this->resetPage();
         $this->notify('Empresa eliminada.');
     }
@@ -781,6 +793,12 @@ class Workspace extends Component
         $this->vehicleOwnership = $vehicle->ownership ?? '';
         $this->currentVehicleRfidNumber = $vehicle->hikcentralRfidTag?->number ?? '';
         $this->vehicleCompanyId = (string) ($vehicle->company_id ?? '');
+        if ($vehicle->isPersonal()) {
+            $responsibles = $vehicle->assignments()->whereNull('revoked_at')->whereNotNull('person_id')
+                ->whereHas('person', fn ($query) => app(CompanyAccess::class)->constrain($query, 'people.company_id', auth()->user()))
+                ->pluck('person_id')->unique();
+            $this->vehicleResponsibleId = $responsibles->count() === 1 ? (string) $responsibles->first() : '';
+        }
         $this->active = $vehicle->active;
         $this->currentVehiclePhotoPath = $vehicle->photo_path ?? '';
         $this->showVehicleModal = true;
@@ -798,6 +816,7 @@ class Workspace extends Component
     public function updatedVehicleOwnership(): void
     {
         if ($this->vehicleOwnership === 'company') {
+            $this->vehicleResponsibleId = '';
             $companyIds = app(CompanyAccess::class)->companyIds(auth()->user());
             $this->vehicleCompanyId = $companyIds !== null && count($companyIds) === 1 ? (string) $companyIds[0] : '';
         } else {
@@ -876,6 +895,7 @@ class Workspace extends Component
             'vehicleYear' => 'nullable|integer|between:1000,9999',
             'vehicleOwnership' => ['required', Rule::in(array_keys(Vehicle::OWNERSHIP_TYPES))],
             'vehicleRfidId' => [Rule::requiredIf($this->editingId === null), 'nullable', 'integer', 'exists:rfid_tags,id'],
+            'vehicleResponsibleId' => ['nullable', 'integer', 'prohibited_unless:vehicleOwnership,personal'],
             'vehicleCompanyId' => [
                 Rule::requiredIf($this->vehicleOwnership === 'company'),
                 'nullable',
@@ -930,6 +950,9 @@ class Workspace extends Component
                     $vehicle->hikcentral_person_id = app(ExportHikCentralVehicle::class)->create($vehicle, $tag);
                 }
                 $vehicle->save();
+                if ($this->editingId !== null && $this->vehicleResponsibleId !== '') {
+                    app(RfidService::class)->setVehicleResponsible($vehicle, (int) $this->vehicleResponsibleId, auth()->user());
+                }
                 if (isset($tag)) {
                     app(RfidService::class)->assignHikCentralVehicleTag($tag->number, $vehicle, auth()->user());
                 }
@@ -1885,6 +1908,10 @@ class Workspace extends Component
                     ->when($this->vehicleOwnership === 'company' && $this->vehicleCompanyId !== '',
                         fn ($query) => $query->where(fn ($tags) => $tags->whereNull('company_id')->orWhere('company_id', $this->vehicleCompanyId)))
                     ->orderBy('number')->get(['id', 'number', 'hikcentral_name'])
+                : collect(),
+            'vehicleResponsibles' => in_array($this->section, ['vehicles', 'personal-vehicles', 'company-vehicles', 'inactive-vehicles'])
+                && $this->showVehicleModal && $this->editingId !== null && $this->vehicleOwnership === 'personal'
+                ? $access->constrain(Person::query(), 'people.company_id', $user)->where('active', true)->orderBy('name')->get(['id', 'name', 'employee_number'])
                 : collect(),
             'interfaceHTokenActive' => $this->section === 'interfaceh'
                 && DB::table('interfaceh_api_tokens')->where('id', 1)->where('active', true)->exists(),

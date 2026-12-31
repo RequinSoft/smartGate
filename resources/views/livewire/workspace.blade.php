@@ -122,6 +122,13 @@
                                     @foreach($companies as $company)<option value="{{ $company->id }}">{{ $company->name }} ({{ $company->short_name }})</option>@endforeach
                                 </x-select>
                             @endif
+                            @if($editingId && $vehicleOwnership === 'personal')
+                                <x-select label="Persona responsable de los RFID" wire:model="vehicleResponsibleId" :disabled="!auth()->user()->can('rfid.assign')">
+                                    <option value="">Sin cambios</option>
+                                    @foreach($vehicleResponsibles as $responsible)<option value="{{ $responsible->id }}">{{ $responsible->name }} · {{ $responsible->employee_number }}</option>@endforeach
+                                </x-select>
+                                <p class="muted small">Vincula la persona a los RFID locales vigentes del vehículo y conserva el historial. No modifica HikCentral ni envía permisos a equipos. Si hay envíos registrados, use revocación y nueva asignación en RFID.</p>
+                            @endif
                             <x-input label="Fotografía (opcional)" type="file" wire:model="vehiclePhoto" accept="image/jpeg,image/png,image/webp" autofocus />
                         </div>
                         <div wire:loading wire:target="vehiclePhoto" class="muted small">Cargando fotografía…</div>

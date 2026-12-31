@@ -4,8 +4,8 @@
     <p class="muted">La ocupación es estimada a partir de lecturas autorizadas posteriores a la configuración de cada lector. No garantiza presencia física: puede haber lecturas perdidas o personas y vehículos con ubicación desconocida. Los totales de un área incluyen sus subáreas; los ocupantes de vehículos no se infieren.</p>
     @can('devices.edit')
         <section class="card">
-            <h2>Crear área o subárea</h2>
-            <form wire:submit="createArea">
+            <h2>{{ $editingId ? 'Editar área' : 'Crear área o subárea' }}</h2>
+            <form wire:submit="{{ $editingId ? 'updateArea' : 'createArea' }}">
                 <div class="form-grid">
                     <x-input label="Nombre" wire:model="name" required maxlength="255" />
                     <x-select label="Empresa" wire:model.live="companyId" required>
@@ -14,22 +14,25 @@
                     </x-select>
                     <x-select label="Área superior (opcional)" wire:model="parentId">
                         <option value="">Área principal</option>
-                        @foreach($areas->where('company_id', (int) $companyId) as $area)<option value="{{ $area->id }}">{{ $area->name }}{{ $area->parent ? ' · '.$area->parent->name : '' }}</option>@endforeach
+                        @foreach($parentOptions as $area)<option value="{{ $area->id }}">{{ $area->name }}{{ $area->parent ? ' · '.$area->parent->name : '' }}</option>@endforeach
                     </x-select>
                 </div>
-                <p class="muted small">La empresa y el área superior no se pueden cambiar después de crear el área, para conservar el significado de sus movimientos.</p>
-                <button type="submit" wire:loading.attr="disabled">Crear área</button>
+                <p class="muted small">Cambiar el área superior recalcula la ocupación. Para cambiar la empresa, el área no debe tener subáreas ni lectores asignados; su ocupación se reinicia, pero se conserva el historial anterior.</p>
+                <div class="actions">
+                    <button type="submit" wire:loading.attr="disabled">{{ $editingId ? 'Guardar cambios' : 'Crear área' }}</button>
+                    @if($editingId)<button type="button" class="secondary" wire:click="cancelEdit">Cancelar</button>@endif
+                </div>
             </form>
         </section>
     @endcan
     <section class="card">
         <h2>Áreas</h2>
         <div class="table-wrap"><table>
-            <thead><tr><th>Área</th><th>Área superior</th><th>Empresa</th>@if($counts !== null)<th>Personas estimadas</th><th>Vehículos estimados</th>@endif</tr></thead>
+            <thead><tr><th>Área</th><th>Área superior</th><th>Empresa</th>@if($counts !== null)<th>Personas estimadas</th><th>Vehículos estimados</th>@endif @can('devices.edit')<th>Acciones</th>@endcan</tr></thead>
             <tbody>
                 @forelse($areas as $area)
-                    <tr wire:key="area-{{ $area->id }}"><td>{{ $area->name }}</td><td>{{ $area->parent?->name ?? '—' }}</td><td>{{ $area->company->name }}</td>@if($counts !== null)<td>{{ $counts[$area->id]['people'] }}</td><td>{{ $counts[$area->id]['vehicles'] }}</td>@endif</tr>
-                @empty<tr><td colspan="{{ $counts !== null ? 5 : 3 }}" class="empty">No hay áreas registradas.</td></tr>@endforelse
+                    <tr wire:key="area-{{ $area->id }}"><td>{{ $area->name }}</td><td>{{ $area->parent?->name ?? '—' }}</td><td>{{ $area->company->name }}</td>@if($counts !== null)<td>{{ $counts[$area->id]['people'] }}</td><td>{{ $counts[$area->id]['vehicles'] }}</td>@endif @can('devices.edit')<td><button type="button" class="secondary" wire:click="editArea({{ $area->id }})">Editar</button></td>@endcan</tr>
+                @empty<tr><td colspan="{{ ($counts !== null ? 5 : 3) + (auth()->user()->can('devices.edit') ? 1 : 0) }}" class="empty">No hay áreas registradas.</td></tr>@endforelse
             </tbody>
         </table></div>
     </section>

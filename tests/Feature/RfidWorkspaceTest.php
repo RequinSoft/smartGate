@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Livewire\Workspace;
 use App\Models\Company;
 use App\Models\Device;
+use App\Models\Movement;
 use App\Models\Person;
 use App\Models\Provisioning;
 use App\Models\RfidAssignment;
@@ -31,6 +32,107 @@ class RfidWorkspaceTest extends TestCase
         parent::setUp();
         $this->seed(RoleSeeder::class);
         Queue::fake();
+    }
+
+    public function test_vehicle_editor_assigns_responsible_to_imported_rfid_and_preserves_history(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'E']);
+        $person = Person::create(['employee_number' => 'P1', 'name' => 'Responsable', 'company_id' => $company->id]);
+        $vehicle = Vehicle::create([
+            'plate' => 'PER-1', 'description' => 'Auto', 'ownership' => 'personal',
+            'brand' => 'Ford', 'model' => 'Fiesta', 'version' => 'SE', 'color' => 'Azul',
+        ]);
+        $tag = RfidTag::create(['number' => '00123', 'company_id' => $company->id]);
+        $vehicle->update(['hikcentral_rfid_tag_id' => $tag->id]);
+        $old = app(RfidService::class)->assignHikCentralVehicleTag($tag->number, $vehicle, $admin);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'X']);
+        $movement = Movement::create([
+            'device_id' => $device->id, 'external_id' => 'before', 'rfid_assignment_id' => $old->id,
+            'vehicle_id' => $vehicle->id, 'event_type' => '198914', 'direction' => 'entry',
+            'location' => 'Puerta', 'occurred_at' => now()->subMinute(), 'received_at' => now(), 'payload' => [],
+        ]);
+
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'personal-vehicles'])
+            ->call('editVehicle', $vehicle->id)->assertSee('Persona responsable de los RFID')
+            ->set('vehicleResponsibleId', (string) $person->id)->call('saveVehicle')
+            ->assertHasNoErrors()->assertSet('showVehicleModal', false)->assertSee('Responsable')
+            ->call('editVehicle', $vehicle->id)->assertSet('vehicleResponsibleId', (string) $person->id)
+            ->call('saveVehicle')->assertHasNoErrors();
+        $this->assertNotNull($old->fresh()->revoked_at);
+        $this->assertNull($old->fresh()->person_id);
+        $this->assertSame(2, $vehicle->assignments()->count());
+        $this->assertDatabaseHas('rfid_assignments', ['vehicle_id' => $vehicle->id, 'person_id' => $person->id, 'active_tag_id' => $tag->id]);
+        $this->assertSame($old->id, $movement->fresh()->rfid_assignment_id);
+        $this->assertNull($movement->fresh()->person_id);
+        Queue::assertNothingPushed();
+        $this->actingAs($admin)->get('/rfid')->assertOk()->assertSee('Responsable');
+    }
+
+    public function test_responsible_change_requires_rfid_permission_and_visible_active_person(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $company = Company::create(['name' => 'Visible', 'short_name' => 'V']);
+        $other = Company::create(['name' => 'Otra', 'short_name' => 'O']);
+        $person = Person::create(['employee_number' => 'P1', 'name' => 'Actual', 'company_id' => $company->id]);
+        $hidden = Person::create(['employee_number' => 'P2', 'name' => 'Oculta', 'company_id' => $other->id]);
+        $inactive = Person::create(['employee_number' => 'P3', 'name' => 'Inactiva', 'company_id' => $company->id, 'active' => false]);
+        $vehicle = Vehicle::create(['plate' => 'PER-1', 'description' => 'Auto', 'ownership' => 'personal', 'brand' => 'Ford', 'model' => 'Fiesta', 'version' => 'SE', 'color' => 'Azul']);
+        $assignment = app(RfidService::class)->assign('123', $person->id, $vehicle->id, [], $admin);
+        $role = Role::create(['name' => 'Editor de vehículos']);
+        $role->givePermissionTo(['vehicles.edit', 'rfid.assign']);
+        DB::table('company_role')->insert(['company_id' => $company->id, 'role_id' => $role->id]);
+        $user = User::factory()->create()->assignRole($role);
+        Livewire::actingAs($user)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('editVehicle', $vehicle->id)->assertDontSee('Oculta')->assertDontSee('Inactiva')
+            ->set('vehicleResponsibleId', (string) $hidden->id)->call('saveVehicle')->assertHasErrors('vehicleResponsibleId')
+            ->set('vehicleResponsibleId', (string) $inactive->id)->call('saveVehicle')->assertHasErrors('vehicleResponsibleId');
+        $role->revokePermissionTo('rfid.assign');
+        Livewire::actingAs($user)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('editVehicle', $vehicle->id)->call('saveVehicle')->assertHasNoErrors()
+            ->call('editVehicle', $vehicle->id)->set('vehicleResponsibleId', (string) $hidden->id)
+            ->call('saveVehicle')->assertForbidden();
+        $this->assertNull($assignment->fresh()->revoked_at);
+    }
+
+    public function test_responsible_change_with_device_provisioning_rolls_back_vehicle_changes(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $person = Person::create(['employee_number' => 'P1', 'name' => 'Actual']);
+        $next = Person::create(['employee_number' => 'P2', 'name' => 'Nueva']);
+        $vehicle = Vehicle::create(['plate' => 'PER-1', 'description' => 'Auto', 'ownership' => 'personal', 'brand' => 'Ford', 'model' => 'Fiesta', 'version' => 'SE', 'color' => 'Azul']);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'X', 'write_enabled' => true]);
+        $assignment = app(RfidService::class)->assign('123', $person->id, $vehicle->id, [$device->id], $admin);
+        Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('editVehicle', $vehicle->id)->set('vehicleColor', 'Rojo')
+            ->set('vehicleResponsibleId', (string) $next->id)->call('saveVehicle')->assertHasErrors('vehicleResponsibleId');
+        $this->assertSame('Azul', $vehicle->fresh()->color);
+        $this->assertNull($assignment->fresh()->revoked_at);
+        $this->assertSame($person->id, $assignment->fresh()->person_id);
+    }
+
+    public function test_all_local_vehicle_tags_change_responsible_atomically(): void
+    {
+        $admin = User::factory()->create()->assignRole('Administrador');
+        $current = Person::create(['employee_number' => 'P1', 'name' => 'Actual']);
+        $next = Person::create(['employee_number' => 'P2', 'name' => 'Nueva']);
+        $vehicle = Vehicle::create(['plate' => 'PER-1', 'description' => 'Auto', 'ownership' => 'personal', 'brand' => 'Ford', 'model' => 'Fiesta', 'version' => 'SE', 'color' => 'Azul']);
+        $service = app(RfidService::class);
+        $first = $service->assign('100', $current->id, $vehicle->id, [], $admin);
+        $second = $service->assignHikCentralVehicleTag('200', $vehicle, $admin);
+        $second->tag->update(['removed_at' => now()]);
+        $component = Livewire::actingAs($admin)->test(Workspace::class, ['section' => 'vehicles'])
+            ->call('editVehicle', $vehicle->id)->set('vehicleResponsibleId', (string) $next->id)
+            ->call('saveVehicle')->assertHasErrors('vehicleResponsibleId');
+        $this->assertNull($first->fresh()->revoked_at);
+        $this->assertNull($second->fresh()->revoked_at);
+        $this->assertSame(2, $vehicle->assignments()->count());
+        $second->tag->update(['removed_at' => null]);
+        $component->call('saveVehicle')->assertHasNoErrors();
+        $this->assertNotNull($first->fresh()->revoked_at);
+        $this->assertNotNull($second->fresh()->revoked_at);
+        $this->assertSame([$next->id, $next->id], $vehicle->assignments()->whereNull('revoked_at')->pluck('person_id')->all());
+        Queue::assertNothingPushed();
     }
 
     public function test_vehicle_menu_groups_the_general_and_filtered_links(): void
