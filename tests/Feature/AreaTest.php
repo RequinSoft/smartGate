@@ -135,6 +135,36 @@ class AreaTest extends TestCase
         $this->assertSame(1, $this->counts()[$two->id]['people']);
     }
 
+    public function test_reader_selector_tracks_unassignment_and_reassignment(): void
+    {
+        $this->actingAs(User::factory()->create()->assignRole('Administrador'));
+        $company = Company::create(['name' => 'Empresa', 'short_name' => 'E']);
+        $device = Device::create(['name' => 'Puerta', 'model' => 'X', 'company_id' => $company->id]);
+        $reader = DeviceReader::create(['device_id' => $device->id, 'external_id' => '1']);
+        $one = Area::create(['name' => 'Uno', 'company_id' => $company->id]);
+        $two = Area::create(['name' => 'Dos', 'company_id' => $company->id]);
+        $component = Livewire::test(AreaManager::class)
+            ->call('setReaderArea', $reader->id, (string) $one->id)->assertHasNoErrors();
+        $first = AreaReaderAssignment::where('device_reader_id', $reader->id)->whereNull('ended_at')->sole();
+        $component->assertSeeHtml('wire:key="reader-area-select-'.$reader->id.'-'.$first->id.'"')
+            ->assertSeeHtml('<option value="'.$one->id.'" selected>');
+
+        $component->call('setReaderArea', $reader->id, '')->assertHasNoErrors()
+            ->assertSeeHtml('wire:key="reader-area-select-'.$reader->id.'-unassigned"')
+            ->assertSeeHtml('<option value="" selected>Sin área</option>');
+        $this->assertNotNull($first->fresh()->ended_at);
+        $this->assertSame(0, AreaReaderAssignment::where('device_reader_id', $reader->id)->whereNull('ended_at')->count());
+
+        $component->call('setReaderArea', $reader->id, (string) $two->id)->assertHasNoErrors()
+            ->assertSeeHtml('<option value="'.$two->id.'" selected>');
+        $second = AreaReaderAssignment::where('device_reader_id', $reader->id)->whereNull('ended_at')->sole();
+        $this->assertSame($two->id, $second->area_id);
+        $component->assertSeeHtml('wire:key="reader-area-select-'.$reader->id.'-'.$second->id.'"')
+            ->call('setReaderArea', $reader->id, (string) $one->id)->assertHasNoErrors();
+        $this->assertNotNull($second->fresh()->ended_at);
+        $this->assertSame($one->id, AreaReaderAssignment::where('device_reader_id', $reader->id)->whereNull('ended_at')->sole()->area_id);
+    }
+
     public function test_paired_vehicle_readings_are_one_passage_and_future_readings_are_ignored(): void
     {
         $this->actingAs(User::factory()->create()->assignRole('Administrador'));

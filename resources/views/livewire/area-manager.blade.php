@@ -46,8 +46,8 @@
                     @forelse($readers as $reader)
                         <tr wire:key="area-reader-{{ $reader->id }}">
                             <td>{{ $reader->device->name }}</td><td>{{ $reader->label() }} · {{ $reader->door_name ?? 'Sin puerta' }}</td><td>{{ $reader->device->company?->name ?? 'Sin empresa' }}</td>
-                            <td><select aria-label="Área de {{ $reader->label() }}" wire:change="setReaderArea({{ $reader->id }}, $event.target.value)" wire:loading.attr="disabled" wire:target="setReaderArea">
-                                <option value="">Sin área</option>
+                            <td><select wire:key="reader-area-select-{{ $reader->id }}-{{ $readerAreas[$reader->id]->id ?? 'unassigned' }}" aria-label="Área de {{ $reader->label() }}" wire:change="setReaderArea({{ $reader->id }}, $event.target.value)" wire:loading.attr="disabled" wire:target="setReaderArea">
+                                <option value="" @selected(!isset($readerAreas[$reader->id]))>Sin área</option>
                                 @foreach($areas->where('company_id', $reader->device->company_id) as $area)
                                     <option value="{{ $area->id }}" @selected(($readerAreas[$reader->id]->area_id ?? null) === $area->id)>{{ $area->name }}{{ $area->parent ? ' · '.$area->parent->name : '' }}</option>
                                 @endforeach
